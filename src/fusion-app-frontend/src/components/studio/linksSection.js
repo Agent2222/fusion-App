@@ -37,6 +37,8 @@ import {
     loadEmailStudioContentCaches,
 } from '../../utils/emailCampaignContentSources.js';
 import { openSocialImagePickerModal } from './socialImagePickerModal.js';
+import { uploadBlobToS3 } from '../../utils/studioS3Upload.js';
+import { prepareImageFileForUpload } from '../../utils/imageUploadPrep.js';
 
 function esc(value) {
     return String(value ?? '')
@@ -217,10 +219,15 @@ export async function initLinks(mainEl) {
                 </fieldset>
                 <div class="st-image-row">
                   <span class="st-image-thumb" data-pl-image-thumb ${link.imageUrl ? `style="background-image:url('${esc(link.imageUrl)}')"` : ''}></span>
-                  <button type="button" class="button" data-pl-pick-image ${canEdit ? '' : 'disabled'}>Choose image…</button>
+                  <div class="st-image-actions">
+                    <button type="button" class="button" data-pl-pick-image ${canEdit ? '' : 'disabled'}>Choose image…</button>
+                    <button type="button" class="button" data-pl-upload-image ${canEdit ? '' : 'disabled'}>Upload image…</button>
+                    <input type="file" class="studio-sr-only" accept="image/*" tabindex="-1" aria-hidden="true" data-pl-image-file ${canEdit ? '' : 'disabled'} />
+                  </div>
                 </div>
                 <input type="hidden" name="imageUrl" value="${esc(link.imageUrl)}" />
-                <p class="st-help">Pick a still from Artists, Programs, Journal, Videos, or Website. A destination template can fill this if it is empty.</p>
+                <p class="st-help">Pick a still from Artists, Programs, Journal, Videos, or Website — or upload your own image. A destination template can fill this if it is empty.</p>
+                <p class="st-help st-image-status" data-pl-image-status role="status" aria-live="polite" hidden></p>
                 <label class="st-field">Eyebrow
                   <input type="text" name="eyebrow" value="${esc(link.eyebrow)}" placeholder="Artist residency" maxlength="48" ${canEdit ? '' : 'readonly'} />
                 </label>
@@ -403,6 +410,29 @@ export async function initLinks(mainEl) {
             });
         });
 
+        const imageThumb = () => form.querySelector('[data-pl-image-thumb]');
+        const imageStatusEl = () => form.querySelector('[data-pl-image-status]');
+        const imageFileInput = form.querySelector('[data-pl-image-file]');
+        const uploadImageBtn = form.querySelector('[data-pl-upload-image]');
+
+        /** @param {string} text @param {'ok' | 'error' | ''} [tone] */
+        function setImageStatus(text, tone = '') {
+            const el = imageStatusEl();
+            if (!(el instanceof HTMLElement)) return;
+            el.textContent = text;
+            el.hidden = !text;
+            el.dataset.tone = tone;
+        }
+
+        /** @param {string} url */
+        function setImageUrl(url) {
+            if (form.imageUrl instanceof HTMLInputElement) form.imageUrl.value = url;
+            const thumb = imageThumb();
+            if (thumb instanceof HTMLElement) {
+                thumb.style.backgroundImage = url ? `url('${url}')` : '';
+            }
+        }
+
         form.querySelector('[data-pl-pick-image]')?.addEventListener('click', async () => {
             if (!canEdit) return;
             const caches = await ensureCaches();
@@ -411,13 +441,47 @@ export async function initLinks(mainEl) {
                 media: caches.socialMedia,
                 onSelect: (sel) => {
                     const url = sanitizePublicLinkImageUrl(sel?.url);
-                    if (form.imageUrl instanceof HTMLInputElement) form.imageUrl.value = url;
-                    const thumb = form.querySelector('[data-pl-image-thumb]');
-                    if (thumb instanceof HTMLElement) {
-                        thumb.style.backgroundImage = url ? `url('${url}')` : '';
-                    }
+                    setImageUrl(url);
+                    setImageStatus(url ? 'Library image selected.' : 'That image could not be used.');
                 },
             });
+        });
+
+        uploadImageBtn?.addEventListener('click', () => {
+            if (!canEdit) return;
+            if (imageFileInput instanceof HTMLInputElement) imageFileInput.click();
+        });
+
+        imageFileInput?.addEventListener('change', async () => {
+            if (!canEdit || !(imageFileInput instanceof HTMLInputElement)) return;
+            const file = imageFileInput.files?.[0] || null;
+            imageFileInput.value = '';
+            if (!file) return;
+            const btn = uploadImageBtn;
+            if (btn instanceof HTMLButtonElement) btn.disabled = true;
+            setImageStatus('Uploading image…');
+            try {
+                const prepared = await prepareImageFileForUpload(file);
+                const url = await uploadBlobToS3(prepared.file, null, {
+                    area: 'studio/content',
+                    entityType: 'public-link',
+                    entityId: String(link.id || 'new'),
+                    fieldKey: 'image',
+                });
+                const safe = sanitizePublicLinkImageUrl(url);
+                if (!safe) throw new Error('The uploaded image URL was not a valid https link.');
+                setImageUrl(safe);
+                setImageStatus(
+                    prepared.heicWarning
+                        ? 'Image uploaded. HEIC kept as-is — convert to JPEG or WebP if it does not display.'
+                        : 'Image uploaded. Save to publish it on /links.',
+                    'ok',
+                );
+            } catch (err) {
+                setImageStatus(err instanceof Error ? err.message : 'Could not upload that image.', 'error');
+            } finally {
+                if (btn instanceof HTMLButtonElement) btn.disabled = false;
+            }
         });
 
         displayRadios().forEach((el) => el.addEventListener('change', () => syncMode()));

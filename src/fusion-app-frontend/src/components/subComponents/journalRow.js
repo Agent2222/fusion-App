@@ -2,9 +2,10 @@
  * Single journal entry — same card layout as `journal-hero.js` without horizontal scroll or dots.
  * Select via `data-journal-id` or `data-journal-index`, or call `setJournalRow(entry)`.
  */
-import { getJournalEntries, subscribeDataSource } from '../../utils/database.js';
+import { getJournalEntries, getMemberOnlyContentIndex, subscribeDataSource } from '../../utils/database.js';
 import { isJournalListingPage } from '../../utils/journalListingPage.js';
 import { isJournalEntryPublished } from '../../utils/journalPublicVisibility.js';
+import { isMemberOnlyContent, membersOnlyText } from '../../utils/memberGate.js';
 import { resolveJournalEntryLink } from '../../utils/journalEntryModalHelpers.js';
 import { navigate } from '../../router.js';
 import { mergeLocaleDeep, firstNonEmptyString } from '../../utils/localeFallback.js';
@@ -29,6 +30,8 @@ class JournalRowComponent extends HTMLElement {
         this._onLocaleChange = () => this.render();
         /** Until first (or refreshed) `getJournalEntries` completes */
         this._journalListPending = true;
+        /** @type {{ videoIds: string[], journalIds: string[] }} */
+        this._memberOnlyIndex = { videoIds: [], journalIds: [] };
     }
 
     get active() {
@@ -91,9 +94,15 @@ class JournalRowComponent extends HTMLElement {
 
     async _loadJournals() {
         try {
-            this._journalsList = await getJournalEntries();
+            const [list, memberOnlyIndex] = await Promise.all([
+                getJournalEntries(),
+                getMemberOnlyContentIndex().catch(() => ({ videoIds: [], journalIds: [] })),
+            ]);
+            this._journalsList = list;
+            this._memberOnlyIndex = memberOnlyIndex;
         } catch {
             this._journalsList = [];
+            this._memberOnlyIndex = { videoIds: [], journalIds: [] };
         } finally {
             this._journalListPending = false;
             this.render();
@@ -179,6 +188,10 @@ class JournalRowComponent extends HTMLElement {
         const journalDescription = previewPlainText(loc?.description ?? '', 250);
         const ctaLabel = loc?.cta ?? 'Read Entry';
         const imageAlt = loc?.imageAlt ?? journalTitle;
+        const memberOnly = isMemberOnlyContent(this._memberOnlyIndex, 'journal', entry.id);
+        const memberOnlyBadge = memberOnly
+            ? `<div class="journal-badge">${escapeHtml(membersOnlyText('badge', locale))}</div>`
+            : '';
 
         this.shadow.innerHTML = `
             <style>
@@ -307,6 +320,19 @@ class JournalRowComponent extends HTMLElement {
                     text-align: start;
                 }
 
+                .journal-badge {
+                    display: inline-block;
+                    margin: 0.5rem 0 0;
+                    padding: 0.14rem 0.5rem;
+                    border: 1px solid var(--c2);
+                    border-radius: 999px;
+                    font-size: 0.68rem;
+                    letter-spacing: 0.12em;
+                    text-transform: uppercase;
+                    font-variation-settings: var(--fv-label);
+                    opacity: 0.85;
+                }
+
                 .programCTA {
                     width: 55%;
                     align-items: end;
@@ -394,6 +420,7 @@ class JournalRowComponent extends HTMLElement {
                                 </div>
                             </div>
                             <div class="left-content-title">${escapeHtml(journalTitle)}</div>
+                            ${memberOnlyBadge}
                             <div class="left-content-description">${escapeHtml(journalDescription)}</div>
                             <div class="programCTA">
                                 <a class="ctaButton" href="${escapeHtml(journalLink)}">${escapeHtml(ctaLabel)}</a>

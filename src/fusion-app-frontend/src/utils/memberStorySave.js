@@ -8,7 +8,81 @@
  * single map shared by both languages (`locales.worldSourceByField`).
  */
 import { localeBlock } from './memberProfileForm.js';
-import { normalizeWorldSourceByField, worldFieldHasContent } from './worldPublicPick.js';
+import { isStorySuggestErrorCopy } from './memberStorySuggestError.js';
+import {
+    normalizeWorldSourceByField,
+    WORLD_SECTION_KEYS,
+    worldFieldHasContent,
+} from './worldPublicPick.js';
+
+/**
+ * Drop suggestion-error copy from one story value.
+ *
+ * Error feedback ("AI suggestions need an active membership…") is not profile copy:
+ * it must never be painted into a column or written to the artist's record. Array
+ * sections lose only the offending unit; scalars become empty.
+ * @param {unknown} value
+ * @returns {unknown}
+ */
+export function stripStorySuggestErrorCopy(value) {
+    if (Array.isArray(value)) {
+        return value.filter((item) => !isStorySuggestErrorCopy(item));
+    }
+    return isStorySuggestErrorCopy(value) ? '' : value;
+}
+
+/**
+ * Same as {@link stripStorySuggestErrorCopy}, applied to every field of a
+ * `world` / `worldNew` block. Fields left without usable copy are omitted, so a
+ * block that held only failure text becomes an empty block.
+ * @param {Record<string, unknown> | null | undefined} block
+ * @returns {Record<string, unknown>}
+ */
+export function stripStorySuggestErrorBlock(block) {
+    if (!block || typeof block !== 'object' || Array.isArray(block)) return {};
+    /** @type {Record<string, unknown>} */
+    const out = {};
+    for (const [field, value] of Object.entries(block)) {
+        const clean = stripStorySuggestErrorCopy(value);
+        if (worldFieldHasContent(clean)) out[field] = clean;
+    }
+    return out;
+}
+
+/**
+ * Write one generated AI section into the editor's locales snapshot.
+ *
+ * The Story & World editor renders unsaved copy straight from the DOM, but every
+ * re-render (language switch, background profile reload, post-save refill) repaints
+ * the columns from this snapshot — without this write a fresh suggestion disappears
+ * as soon as the form is refilled, before the artist ever presses Save.
+ *
+ * @param {Record<string, unknown> | null | undefined} locales
+ * @param {'en' | 'ja'} active
+ * @param {string} field
+ * @param {unknown} value
+ * @returns {Record<string, unknown>}
+ */
+export function setWorldNewFieldForLocale(locales, active, field, value) {
+    if (!locales || typeof locales !== 'object') return /** @type {Record<string, unknown>} */ (locales);
+    if (!WORLD_SECTION_KEYS.includes(/** @type {any} */ (field))) return locales;
+    const code = active === 'ja' ? 'ja' : 'en';
+    /** @type {Record<string, unknown>} */
+    const out = { ...locales };
+    const block = { ...localeBlock(locales, code) };
+    const prevWorldNew =
+        block.worldNew && typeof block.worldNew === 'object' && !Array.isArray(block.worldNew)
+            ? /** @type {Record<string, unknown>} */ (cloneValue(block.worldNew))
+            : {};
+    const next = { ...prevWorldNew };
+    const clean = stripStorySuggestErrorCopy(value);
+    if (worldFieldHasContent(clean)) next[field] = cloneValue(clean);
+    else delete next[field];
+    if (worldNewBlockHasContent(next)) block.worldNew = next;
+    else delete block.worldNew;
+    out[code] = block;
+    return out;
+}
 
 /**
  * @param {unknown} value
@@ -68,8 +142,9 @@ export function applyStorySaveToLocales(out, prev, options = {}) {
             nextWorldNew = /** @type {Record<string, unknown>} */ (cloneValue(story.worldNew));
         }
         const block = localeBlock(out, code);
-        if (worldNewBlockHasContent(nextWorldNew)) {
-            block.worldNew = /** @type {Record<string, unknown>} */ (nextWorldNew);
+        const cleanedWorldNew = stripStorySuggestErrorBlock(nextWorldNew);
+        if (worldNewBlockHasContent(cleanedWorldNew)) {
+            block.worldNew = cleanedWorldNew;
         } else {
             delete block.worldNew;
         }

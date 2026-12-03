@@ -48,7 +48,7 @@ A fast, indexable, bilingual (EN / 日本語) site rather than an app behind a l
 | `/programs`, `/program/:slug` | Residency programs with dates, offerings, schedule, alumni, fees, and application entry points |
 | `/editions`, `/editions/:slug` | Prints and objects released by Fusion artists and partners |
 | `/journal`, `/journal/entry/:slug` | Editorial writing and field notes with a Studio-managed layout and home carousel |
-| `/community`, `/videos`, `/event/:slug` | Community sessions, network cards, featured videos, member-only full-length video, and event pages |
+| `/videos`, `/event/:slug` | Featured videos, member-only full-length video, and event pages. `/community` is retired and redirects to `/videos`. |
 | `/gallery-access` | Access track for galleries and collectors — studio visits, previews, and introductions |
 | `/join-network`, `/join-fusion` | Multi-step join flow for the public network, and an invite-code onboarding path for staff and collaborators |
 | `/links` | Shareable link-in-bio surface |

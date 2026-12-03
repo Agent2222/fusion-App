@@ -1,6 +1,7 @@
 import { getMembershipAccessForCaller } from '../../utils/database.js';
 import { getAuthSnapshot } from '../../utils/icAuth.js';
 import { signPrivateVideoPlayback } from '../../utils/integrationApi.js';
+import { canViewMembersOnly, membersOnlyText } from '../../utils/memberGate.js';
 import { normalizePrivateVideoStorageKey } from '../../utils/privateVideoKey.js';
 import { PH_LOADER_BASE_STYLES, programHeroLoaderHtml } from '../../utils/programHeroLoader.js';
 import { withSeoVideoLabel } from '../../utils/mediaAltSeo.js';
@@ -239,7 +240,9 @@ class CommunityHero extends HTMLElement {
         } catch {
             gate = '';
         }
-        const canWatch = gate === 'ok' || gate === 'exempt';
+        /** Per-item lock: unlocked videos (the default) skip the membership gate entirely. */
+        const memberOnly = Boolean(this._data.memberOnly);
+        const canWatch = !memberOnly || canViewMembersOnly(gate);
         const fullVideoKey = normalizePrivateVideoStorageKey(this._data.fullVideoKey);
         let principalText = '';
         if (canWatch) {
@@ -250,7 +253,7 @@ class CommunityHero extends HTMLElement {
                 principalText = '';
             }
         }
-        const gateSignature = `${canWatch ? '1' : '0'}|${fullVideoKey}|${principalText}`;
+        const gateSignature = `${canWatch ? '1' : '0'}|${memberOnly ? '1' : '0'}|${fullVideoKey}|${principalText}`;
         if (
             gateSignature === this._lastGateSignature
             && (this._signedFullVideoUrl || this._fullPlaybackFailed || !fullVideoKey || !canWatch)
@@ -272,7 +275,8 @@ class CommunityHero extends HTMLElement {
             this._signedFullVideoUrl = '';
         }
         try {
-            if (!principalText) throw new Error('Sign in required');
+            /** Public (unlocked) videos may be signed without a principal; locked ones need one. */
+            if (!principalText && memberOnly) throw new Error('Sign in required');
             const signed = await signPrivateVideoPlayback({
                 key: fullVideoKey,
                 principal: principalText,
@@ -283,7 +287,14 @@ class CommunityHero extends HTMLElement {
             }
         } catch {
             this._signedFullVideoUrl = '';
-            this._unlockError = 'Could not unlock full video. Please try again.';
+            /**
+             * `canWatch` is already true for unlocked videos, so a failure here means the
+             * signing service refused/failed (e.g. stale Integration API deploy) rather than a
+             * paywall — say so instead of asking the visitor to “unlock”.
+             */
+            this._unlockError = canWatch
+                ? 'Full video is temporarily unavailable — showing the preview.'
+                : 'Could not unlock full video. Please try again.';
         }
         this._refreshInFlight = false;
         this.render(canWatch);
@@ -367,6 +378,7 @@ class CommunityHero extends HTMLElement {
         const overlayDuration = String(d.overlayDuration ?? '').trim();
 
         const chVideoLabel = withSeoVideoLabel(headline || 'Community video');
+        const memberOnly = Boolean(d.memberOnly);
         const isLegacyPublicVideo = Boolean(legacyVideoUrl && !previewVideoUrl && !fullVideoKey);
         const videoUrl =
             signedFullReady
@@ -385,9 +397,9 @@ class CommunityHero extends HTMLElement {
             has_full_video: Boolean(fullVideoKey),
         });
         const emptyCopy = hasLockedFullVideo
-            ? (this._fullPlaybackFailed
+            ? (this._fullPlaybackFailed || this._unlockError
                 ? 'Full video unavailable — showing preview'
-                : 'Members-only full video')
+                : memberOnly ? 'Members-only full video' : 'Loading full video…')
             : 'Video URL (Studio)';
         const chapterButtons = chapters.map((chapter, i) => {
             const active = i === this._activeChapterIndex;
@@ -528,6 +540,18 @@ class CommunityHero extends HTMLElement {
                     font-variation-settings: var(--fv-label);
                     color: inherit;
                     opacity: 0.78;
+                }
+                .ch-badge {
+                    display: inline-block;
+                    margin: 0.45rem 0 0;
+                    padding: 0.16rem 0.5rem;
+                    border: 1px solid currentColor;
+                    border-radius: 999px;
+                    font-size: clamp(0.58rem, 0.78vw, 0.68rem);
+                    letter-spacing: 0.12em;
+                    text-transform: uppercase;
+                    font-variation-settings: var(--fv-label);
+                    opacity: 0.85;
                 }
                 .ch-headline {
                     font-size: clamp(1.55rem, 3vw, 2.35rem);
@@ -967,6 +991,7 @@ class CommunityHero extends HTMLElement {
                         ${videoUrl ? `<video id="chVideo" class="ch-video" playsinline controls controlsList="nodownload" aria-label="${esc(chVideoLabel)}" title="${esc(chVideoLabel)}" ${posterUrl ? `poster="${esc(posterUrl)}"` : ''} src="${esc(videoUrl)}"></video>` : `<div class="ch-locked">${esc(emptyCopy)}</div>`}
                         <div id="ch-copy" class="ch-copy${videoUrl ? ' ch-copy--has-video' : ''}">
                             <div class="ch-kicker">${esc(kicker)}</div>
+                            ${memberOnly ? `<div class="ch-badge">${esc(membersOnlyText('badge', loc))}</div>` : ''}
                             <h1 class="ch-headline">${esc(headline)}</h1>
                             <p class="ch-body">${esc(body)}</p>
                             ${this._unlockError ? `<p class="ch-unlock-note">${esc(this._unlockError)}</p>` : ''}

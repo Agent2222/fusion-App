@@ -150,6 +150,36 @@ dfx deploy --network ic
 
 Ensure the **asset canister** serves the **new** `dist` output from the build above.
 
+### Deploy-order rule (backend ⇄ Integration API)
+
+`fusion-app-backend` and the Render service are a **pair**: the service calls backend methods
+through its own IDL, so it can be newer than the canister (calls trap → features silently fail
+closed). Whenever you change a backend method the service uses, deploy in this order:
+
+1. **Backend canister** (new methods must exist first).
+2. **Render service** (`Manual Deploy → Deploy latest commit`, or your CI).
+3. **Frontend build** (`npm run build` → asset canister).
+
+Live example — “public videos only play for signed-in members”:
+
+- Symptom: with **Members only off**, an anonymous visitor gets
+  `{"error":"Membership required"}` (HTTP 403) from
+  `POST /storage/private-video/sign-playback`, so the player falls back to the preview.
+  A logged-in member can play — which makes it look like a frontend bug.
+- Cause: Render is still running the pre-“Members only” code that required a principal.
+- Fix: deploy the backend, then redeploy Render, then rebuild the frontend.
+- Verify with `curl` (no `principal` in the body — this must return `200` and a `url`):
+
+```bash
+curl -s -X POST https://<render-host>/storage/private-video/sign-playback \
+  -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $INTEGRATION_API_KEY" \
+  -d '{"key":"fusionMedia/private-video/…-Full.mp4","principal":""}' -w '\n%{http_code}\n'
+```
+
+`GET /health` now reports `privateVideoPublicQuery`: `available` (the canister answered),
+`unavailable` (call failed / stale canister) or `unknown` (no playback attempt since boot).
+
 ---
 
 ## Part 4 — Smoke tests (before you call it “shipped”)
@@ -216,6 +246,28 @@ If POSTs return **401**, either remove `INTEGRATION_API_KEY` on Render for testi
 | CSP blocks upload PUT | Rebuild + redeploy asset canister so `.ic-assets.json5` includes `https://*.r2.cloudflarestorage.com` in `connect-src`. |
 | Cold start / timeout | Render free tier sleep—upgrade or retry |
 
+### Backend upgrade rejected: “stable variable … cannot be implicitly discarded” (M0169)
+
+`fusion-app-backend` is a **`persistent actor`**, so *every* actor-level field is implicitly
+stable — including `let` / `var` constants that look like plain code. Deleting or renaming one
+(e.g. retiring the `/community` page and dropping `maxCommunityPageJsonChars`) makes the upgrade
+fail with:
+
+```
+Compatibility error [M0169], the stable variable `…` of the previous version cannot be implicitly discarded.
+```
+
+Two safe options:
+
+1. **Keep the declaration** as dead state with a comment (what we did for
+   `maxCommunityPageJsonChars`), and accept the `M0194 unused identifier` warning. Do **not**
+   rename it to `_name` — renaming looks like a remove + add and fails the same check.
+2. **Write an explicit migration function** (`system func preupgrade` / `migration` expression)
+   that maps the old state to the new one, then delete the field.
+
+Adding *new* fields (`videoMemberOnlyIdsStable`, `journalMemberOnlyIdsStable`) is always safe —
+they are initialized from their default expression during the upgrade.
+
 ---
 
 ## Videos page rollout (checklist)
@@ -227,12 +279,13 @@ After Motoko changes to `CommunityVideoRecord` / featured config:
 3. Deploy **Integration API** with multipart routes **before** large Studio uploads in production
 4. Rebuild + deploy **asset canister** (`npm run build` in frontend workspace)
 5. Smoke test:
-   - Nav: Editions → Community → **Videos** → Journal → Context
+   - Nav: Editions → Videos → Journal → Context
    - Public **`/videos`**: grid + hero swap; member full-video playback
-   - **`/community`**: featured row from canister; **View all** → `/videos`
+   - Legacy **`/community`** URL redirects to `/videos`
    - **Studio → Videos**: small preview (single PUT + progress), large full video (>100 MB multipart + cancel)
    - **Frame capture** from local file and CDN preview URL
-   - Set featured rail + hero; verify on `/community`
+   - Set featured rail + hero; verify on `/videos`
+   - **Members only** toggle (off by default): an anonymous visitor sees the preview plus a join prompt, a member gets the full video. Requires the Integration API deploy (`integrationIsPrivateVideoPublic`) — without it the sign-playback route still 403s public keys.
 
 PostHog events: `videos_page_data_loaded`, `studio_video_upload_*`, `studio_featured_updated` (see `videosPosthog.js`).
 

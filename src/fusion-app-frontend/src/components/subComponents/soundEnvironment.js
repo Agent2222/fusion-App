@@ -210,11 +210,9 @@ class SoundEnvironment extends HTMLElement {
             ? String(document.documentElement.getAttribute('data-fusion-page') || '')
             : '';
         return (
-            page === 'community' ||
             page === 'videos' ||
             page === 'join-network' ||
             path === '/studio' ||
-            path === '/community' ||
             path === '/videos' ||
             path === '/join-network' ||
             path.startsWith('/settings') ||

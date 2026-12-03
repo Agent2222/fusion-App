@@ -8,7 +8,7 @@ This document lists **canonical hub URLs** and recommended **anchor text** so na
 |------|---------|-------------|-----------------|
 | Primary | japan artist residency | `/programs`, `/program/kaga-ishikawa` | Residency-first titles and H1s only |
 | Secondary | curated art network | `/join-network` | Network + four personas (artists, galleries, curators, collectors) |
-| Support | curated art network (modifiers) | `/context`, `/community`, `/artists`, `/gallery-access` | Support the join hub; link to `/join-network`; do not outrank it |
+| Support | curated art network (modifiers) | `/context`, `/videos`, `/artists`, `/gallery-access` | Support the join hub; link to `/join-network`; do not outrank it |
 
 **Rule:** Residency pages keep residency-led copy and only *link* to the network. Join / network pages lead with network + personas and *link* to residencies as proof of programs rooted in Japan.
 
@@ -43,7 +43,6 @@ JA should mirror meaning (キュレーション型アートネットワーク + 
 | https://fusionart.world/contact | Contact | “Contact”, “get in touch” |
 | https://fusionart.world/editions | Editions | “Editions”, “objects and prints” |
 | https://fusionart.world/gallery-access | Gallery access | “Gallery access”, “gallery access through Fusion’s curated art network” |
-| https://fusionart.world/community | Community | “Community”, “community inside Fusion’s curated art network” |
 | https://fusionart.world/videos | Videos | “Videos”, “studio visits” |
 
 Use **path-only** links in the app (`/programs`, `/join-network`, not full URLs) so staging and local builds stay correct; crawlers resolve them on the deployed host.
@@ -79,7 +78,7 @@ Always prefer **`/program/{slug}`** (not `/programs/{slug}`). The app forces tha
 
 ## Sitemap
 
-[`public/sitemap.xml`](../src/fusion-app-frontend/public/sitemap.xml) lists hubs plus live program detail (`/program/kaga-ishikawa`), `/join-network`, `/community`, and `/videos`. Add new **public** program slugs when they go live. Keep Studio/Settings/auth out.
+[`public/sitemap.xml`](../src/fusion-app-frontend/public/sitemap.xml) lists hubs plus live program detail (`/program/kaga-ishikawa`), `/join-network`, and `/videos`. Add new **public** program slugs when they go live. Keep Studio/Settings/auth out.
 
 ## Build-time SEO shells
 
@@ -105,7 +104,7 @@ The client sets `document.documentElement.lang` to `en` or `ja` from the Fusion 
 
 ### Secondary (curated art network)
 
-1. Request indexing for `/join-network`, `/context`, `/community` (and `/artists`, `/gallery-access` if titles/H1s changed).
+1. Request indexing for `/join-network`, `/context`, `/videos` (and `/artists`, `/gallery-access` if titles/H1s changed).
 2. Track queries: `curated art network`, `curated art network Japan`, `artist network Japan`, plus branded join terms.
 3. Track conversions: `/join-network` sessions → membership checkout / role select (PostHog or existing funnels).
 4. **Guardrail:** `/programs` impressions for “japan artist residency” must not drop from network retargeting — if they do, pull network phrasing back off residency H1/title (keep residency-led; links only).

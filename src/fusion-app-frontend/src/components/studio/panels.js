@@ -14,6 +14,18 @@ import {
     studioStripeDashboardCustomerUrl,
     studioTrialState,
 } from '../../utils/studioMembershipPresentation.js';
+import {
+    buildStudioAccountStatusPayload,
+    studioAccountAdminWarning,
+    studioAccountDisableBlockedReason,
+    studioAccountIsDisabled,
+    studioAccountStatusBadgeClass,
+    studioAccountStatusLabel,
+    studioAccountStatusTitle,
+    studioAccountStatusToggleBusyLabel,
+    studioAccountStatusToggleLabel,
+    studioAccountStatusToggleTarget,
+} from '../../utils/studioAccountStatus.js';
 import { renderFinance, initFinance } from './financeSection.js';
 import { renderSchedule, initSchedule } from './scheduleSection.js';
 import { renderRadar, initRadar } from './radarSection.js';
@@ -58,6 +70,7 @@ import {
     getContentBundleForStudio,
     getEditions,
     getJournalEntries,
+    getMemberOnlyContentIndex,
     getHomeJournalCarouselStudio,
     setHomeJournalCarouselStudio,
     getJournalEntryForStudio,
@@ -123,6 +136,7 @@ import {
     getProgramDrawProgressPublic,
     listProgramDrawConfigsStudio,
     upsertProgramDrawConfigStudio,
+    repeatProgramStudio,
     getProgramScheduleLiveStudio,
     setProgramScheduleLiveStudio,
     listProgramAwardEntriesStudio,
@@ -145,6 +159,14 @@ import {
     parseUsdDisplayToCents,
 } from '../../utils/programPaymentMoney.js';
 import { parseProgramDrawClosed } from '../../utils/applicantsDrawModel.js';
+import {
+    PROGRAM_REPEAT_SEASONS,
+    PROGRAM_REPEAT_TBA,
+    programYearFromLocalesRoot,
+    suggestRepeatProgramId,
+    suggestRepeatProgramRoute,
+    validateProgramRepeat,
+} from '../../utils/studioProgramRepeat.js';
 import { renderTeamSection, initTeamSection } from './teamSection.js';
 import { STUDIO_WORLD_BATCH_MAX, buildMergedLocalesWithGeneratedWorldFromIdentity, hasUsableIdentityLlmSourceInput, translateManageFormWorldToNewWorld } from '../../utils/studioArtistWorldLlm.js';
 import { setStudioArtistManageBusy } from '../../utils/studioArtistManageBusy.js';
@@ -210,10 +232,6 @@ import {
 } from '../../utils/integrationApi.js';
 import { uploadBlobToS3 } from '../../utils/studioS3Upload.js';
 import { prepareImageFileForUpload } from '../../utils/imageUploadPrep.js';
-import {
-    renderCommunitySection,
-    initCommunitySection,
-} from './sections/communityStudio.js';
 import { initVideosSection } from './sections/videosStudio.js';
 import {
     renderContent,
@@ -346,7 +364,6 @@ export const STUDIO_NAV_GROUPS = [
             { id: 'products', label: 'Products' },
             { id: 'journal', label: 'Journal' },
             { id: 'sound', label: 'Sound' },
-            { id: 'community', label: 'Community' },
             { id: 'videos', label: 'Videos' },
             { id: 'content', label: 'Content' },
             { id: 'user-studio', label: 'User Studio' },
@@ -452,8 +469,6 @@ export function renderStudioMain(sectionId) {
             return renderJournal();
         case 'sound':
             return renderSound();
-        case 'community':
-            return renderCommunitySection();
         case 'videos':
             return '<div id="studio-videos-root" class="studio-section-root"></div>';
         case 'home':
@@ -837,6 +852,7 @@ function renderPrograms() {
                 searchPlaceholder: 'Search id, focus, location, route…',
             })}
             <p class="studio-muted">Programs are <code>ProgramRecord</code> — locale fields include card copy and nested <code>programPage</code> (costs, details, FAQ) in the Manage dialog. Test mode uses <code>localStorage</code>.</p>
+            <p class="studio-muted">Use <strong>Repeat program</strong> to start next season from an existing program: copy, routes and year are new, run dates become <code>TBA</code>, and the cohort, applicants, finance and draw start empty. The source program is never modified.</p>
             <details class="studio-embed-block" open>
                 <summary class="studio-subheading">Home block &amp; programs page copy</summary>
                 <p class="studio-muted">Edit the all-programs block (card order and fields) and the <strong>/programs</strong> page headline from <code>site-info</code> (same storage as Studio → Home).</p>
@@ -857,6 +873,7 @@ function renderPrograms() {
             </details>
             <div class="studio-subscribers-toolbar">
                 <button type="button" class="studio-btn-primary" id="studio-program-add">ADD PROGRAM</button>
+                <button type="button" class="studio-btn-ghost" id="studio-program-repeat">REPEAT PROGRAM</button>
                 <button type="button" class="studio-btn-ghost" id="studio-programs-refresh">Refresh</button>
                 <label class="studio-file-label studio-btn-ghost">
                     <input type="file" accept="application/json,.json" id="studio-programs-batch-json" class="studio-file-input" />
@@ -1396,7 +1413,7 @@ function renderUsers() {
               <button type="button" class="studio-radar-view-toggle__btn" data-users-view="invites">Invites</button>
             </div>
             <div data-users-pane="roster">
-            <p class="studio-muted">Internet Identity has <strong>no password</strong>. Use <strong>Manage</strong> on each row to update account status and manual membership exemption. Rich profile copy belongs in the future <strong>user profile</strong> dashboard.</p>
+            <p class="studio-muted">Internet Identity has <strong>no password</strong>. Use <strong>Disable</strong> / <strong>Enable</strong> on a row to suspend or restore an account without opening the editor; <strong>Manage</strong> handles role, status, and manual membership exemption. Disabling keeps membership, billing, contacts, and artist links — it closes Studio access for staff/collaborator accounts and marks the row <strong>Disabled</strong>. Rich profile copy belongs in the future <strong>user profile</strong> dashboard.</p>
             <div id="studio-users-self" class="studio-users-self-card">Loading…</div>
             <div class="studio-filter-bar">
                 <div class="studio-users-filters" style="margin:0;flex:1;display:flex;flex-wrap:wrap;gap:1rem;align-items:flex-end">
@@ -1417,7 +1434,7 @@ function renderUsers() {
                         <option value="">All</option>
                         <option value="pending">pending</option>
                         <option value="active">active</option>
-                        <option value="suspended">suspended</option>
+                        <option value="suspended">disabled (suspended)</option>
                     </select>
                 </label>
                 <label class="studio-field"><span>Membership</span>
@@ -3092,7 +3109,6 @@ const STUDIO_INIT = {
     'join-network': initJoinNetworkPageStudio,
     journal: initJournal,
     sound: initSound,
-    community: initCommunitySection,
     videos: initVideosSection,
     content: initContent,
     'user-studio': initUserStudio,
@@ -6753,6 +6769,7 @@ async function initPrograms(mainEl) {
     const banner = mainEl.querySelector('#studio-programs-banner');
     const searchInput = mainEl.querySelector('#studio-programs-search');
     const countEl = mainEl.querySelector('#studio-programs-header-count');
+    const canEditPrograms = studioFeatureAccess('programs').canEdit;
 
     /** @type {object[]} */
     let allPrograms = [];
@@ -6811,6 +6828,7 @@ async function initPrograms(mainEl) {
                 <td class="studio-td-actions">
                   <button type="button" class="studio-btn-ghost studio-prog-view" data-id="${escapeHtml(String(p.id))}">PREVIEW</button>
                   <button type="button" class="studio-btn-ghost studio-prog-edit" data-id="${escapeHtml(String(p.id))}">MANAGE</button>
+                  <button type="button" class="studio-btn-ghost studio-prog-repeat" data-id="${escapeHtml(String(p.id))}"${canEditPrograms ? '' : ' disabled title="Requires Programs edit permission"'}>REPEAT</button>
                   <button type="button" class="studio-btn-ghost studio-prog-del" data-id="${escapeHtml(String(p.id))}">DELETE</button>
                 </td>
             </tr>`;
@@ -6855,6 +6873,12 @@ async function initPrograms(mainEl) {
                 const id = btn.getAttribute('data-id');
                 const row = await getProgramRecordForStudio(id || '');
                 openProgramModal(row, load);
+            });
+        });
+        tbody.querySelectorAll('.studio-prog-repeat').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const id = btn.getAttribute('data-id');
+                if (id) openRepeatProgramModal(id);
             });
         });
         tbody.querySelectorAll('.studio-prog-del').forEach((btn) => {
@@ -7144,6 +7168,389 @@ async function initPrograms(mainEl) {
             }
         });
     };
+    /**
+     * Repeat Program dialog — clone the selected program into a fresh upcoming cycle.
+     * @param {string} [initialSourceId]
+     */
+    const openRepeatProgramModal = (initialSourceId = '') => {
+        if (!canEditPrograms) {
+            show('error', 'You do not have permission to edit programs.');
+            return;
+        }
+        if (!allPrograms.length) {
+            show('error', 'No programs to repeat yet — add a program first.');
+            return;
+        }
+
+        const sorted = [...allPrograms].sort((a, b) => String(a.id).localeCompare(String(b.id)));
+        const sourceOptions = sorted
+            .map((p) => {
+                const sc = programCardScalars(p);
+                const label = `${p.id} — ${sc.focus || 'Untitled'} · ${sc.year || 'no year'} · ${p.studioStatus || 'no status'} · ${p.routeLink || 'no route'}`;
+                const sel = String(p.id) === String(initialSourceId) ? ' selected' : '';
+                return `<option value="${escapeHtml(String(p.id))}"${sel}>${escapeHtml(label)}</option>`;
+            })
+            .join('');
+        const seasonOptions = PROGRAM_REPEAT_SEASONS.map(
+            (s) =>
+                `<option value="${s}"${s === 'Fall' ? ' selected' : ''}>${s === 'None' ? 'No season (year only)' : escapeHtml(s)}</option>`,
+        ).join('');
+        const statusOptions = ['open', 'full', 'active', 'completed', 'comingUp']
+            .map(
+                (s) =>
+                    `<option value="${s}"${s === 'open' ? ' selected' : ''}>${escapeHtml(s)}</option>`,
+            )
+            .join('');
+        const visibilityOptions = ['private', 'public', 'none']
+            .map(
+                (v) =>
+                    `<option value="${v}"${v === 'private' ? ' selected' : ''}>${escapeHtml(v)}</option>`,
+            )
+            .join('');
+        const fieldStyle = 'display:flex;flex-direction:column;gap:0.25rem';
+        const gridStyle =
+            'display:grid;grid-template-columns:repeat(auto-fit,minmax(13rem,1fr));gap:0.75rem;margin-top:0.75rem';
+        const checkStyle =
+            'display:flex;align-items:flex-start;gap:0.5rem;margin-top:0.75rem;line-height:1.4';
+        const body = `
+            <form id="studio-prog-repeat-form">
+                <p class="studio-muted" style="margin-top:0">
+                    Creates a <strong>new</strong> program. Editorial copy, key-date blocks, application copy and
+                    finance partner defaults are copied. Run dates, key dates and the application deadline become
+                    <code>${PROGRAM_REPEAT_TBA}</code>; the confirmed artists, applicants, finance records and draw
+                    entries start empty. The source program is never modified.
+                </p>
+                <label class="studio-field" style="${fieldStyle}">
+                    <span>Source program</span>
+                    <select class="studio-input" name="sourceId" id="studio-prog-repeat-source">${sourceOptions}</select>
+                </label>
+                <div style="${gridStyle}">
+                    <label class="studio-field" style="${fieldStyle}">
+                        <span>New program ID</span>
+                        <input class="studio-input" name="newId" id="studio-prog-repeat-id" autocomplete="off" spellcheck="false" />
+                    </label>
+                    <label class="studio-field" style="${fieldStyle}">
+                        <span>New public route</span>
+                        <input class="studio-input" name="newRouteLink" id="studio-prog-repeat-route" autocomplete="off" spellcheck="false" />
+                    </label>
+                </div>
+                <div style="${gridStyle}">
+                    <label class="studio-field" style="${fieldStyle}">
+                        <span>Season (id/route only)</span>
+                        <select class="studio-input" name="season" id="studio-prog-repeat-season">${seasonOptions}</select>
+                    </label>
+                    <label class="studio-field" style="${fieldStyle}">
+                        <span>Year</span>
+                        <input class="studio-input" name="year" id="studio-prog-repeat-year" inputmode="numeric" autocomplete="off" placeholder="e.g. 2027" />
+                    </label>
+                    <label class="studio-field" style="${fieldStyle}">
+                        <span>Status</span>
+                        <select class="studio-input" name="studioStatus" id="studio-prog-repeat-status">${statusOptions}</select>
+                    </label>
+                    <label class="studio-field" style="${fieldStyle}">
+                        <span>Visibility</span>
+                        <select class="studio-input" name="visibility" id="studio-prog-repeat-visibility">${visibilityOptions}</select>
+                    </label>
+                    <label class="studio-field" style="${fieldStyle}">
+                        <span>Home order</span>
+                        <input class="studio-input" name="featuredOrder" id="studio-prog-repeat-order" type="number" min="0" step="1" />
+                    </label>
+                </div>
+                <label class="studio-field" style="${checkStyle}">
+                    <input type="checkbox" name="replaceYearInCopy" id="studio-prog-repeat-rewrite-year" checked />
+                    <span>Replace <strong data-repeat-old-year>source year</strong> with <strong data-repeat-new-year>new year</strong> in copied copy (URLs and media keys are skipped).</span>
+                </label>
+                <label class="studio-field" style="${checkStyle}">
+                    <input type="checkbox" name="createDraw" id="studio-prog-repeat-create-draw" checked />
+                    <span>Create a fresh Program Draw config for the new program.</span>
+                </label>
+                <div style="${gridStyle}">
+                    <label class="studio-field" style="${fieldStyle}">
+                        <span>Draw total slots</span>
+                        <input class="studio-input" name="drawTotalSlots" id="studio-prog-repeat-draw-slots" type="number" min="1" step="1" value="100" />
+                    </label>
+                    <label class="studio-field" style="${checkStyle}">
+                        <input type="checkbox" name="drawActive" id="studio-prog-repeat-draw-active" />
+                        <span>Open draw entries now (otherwise created closed).</span>
+                    </label>
+                </div>
+                <label class="studio-field" style="${checkStyle}">
+                    <input type="checkbox" name="setCurrentSeason" id="studio-prog-repeat-current-season" />
+                    <span>Also set this program as the site's current season.</span>
+                </label>
+                <div class="studio-banner studio-banner--warn" id="studio-prog-repeat-errors" style="display:none;margin-top:0.75rem"></div>
+                <div class="studio-banner studio-banner--info" id="studio-prog-repeat-warnings" style="display:none;margin-top:0.75rem"></div>
+                <div class="studio-modal-actions" style="margin-top:1rem;padding-top:0.75rem;border-top:1px solid #e2e8f0;display:flex;gap:0.5rem;justify-content:flex-end;flex-wrap:wrap">
+                    <button type="button" class="studio-btn-ghost" data-studio-modal-close="1">Cancel</button>
+                    <button type="submit" class="studio-btn-primary" id="studio-prog-repeat-submit">CREATE PROGRAM</button>
+                </div>
+            </form>`;
+
+        const { close, root } = openStudioModal(body, {
+            title: 'Repeat Program',
+            subtitle: 'Start a new cycle from an existing program',
+            panelClass: 'studio-modal-panel studio-modal-panel--wide',
+        });
+
+        const sourceSel = /** @type {HTMLSelectElement | null} */ (
+            root.querySelector('#studio-prog-repeat-source')
+        );
+        const idInp = /** @type {HTMLInputElement | null} */ (
+            root.querySelector('#studio-prog-repeat-id')
+        );
+        const routeInp = /** @type {HTMLInputElement | null} */ (
+            root.querySelector('#studio-prog-repeat-route')
+        );
+        const seasonSel = /** @type {HTMLSelectElement | null} */ (
+            root.querySelector('#studio-prog-repeat-season')
+        );
+        const yearInp = /** @type {HTMLInputElement | null} */ (
+            root.querySelector('#studio-prog-repeat-year')
+        );
+        const statusSel = /** @type {HTMLSelectElement | null} */ (
+            root.querySelector('#studio-prog-repeat-status')
+        );
+        const visibilitySel = /** @type {HTMLSelectElement | null} */ (
+            root.querySelector('#studio-prog-repeat-visibility')
+        );
+        const orderInp = /** @type {HTMLInputElement | null} */ (
+            root.querySelector('#studio-prog-repeat-order')
+        );
+        const drawSlotsInp = /** @type {HTMLInputElement | null} */ (
+            root.querySelector('#studio-prog-repeat-draw-slots')
+        );
+        const drawChk = /** @type {HTMLInputElement | null} */ (
+            root.querySelector('#studio-prog-repeat-create-draw')
+        );
+        const drawActiveChk = /** @type {HTMLInputElement | null} */ (
+            root.querySelector('#studio-prog-repeat-draw-active')
+        );
+        const replaceChk = /** @type {HTMLInputElement | null} */ (
+            root.querySelector('#studio-prog-repeat-rewrite-year')
+        );
+        const currentSeasonChk = /** @type {HTMLInputElement | null} */ (
+            root.querySelector('#studio-prog-repeat-current-season')
+        );
+        const form = /** @type {HTMLFormElement | null} */ (root.querySelector('#studio-prog-repeat-form'));
+        const submitBtn = /** @type {HTMLButtonElement | null} */ (
+            root.querySelector('#studio-prog-repeat-submit')
+        );
+        const errorsEl = root.querySelector('#studio-prog-repeat-errors');
+        const warningsEl = root.querySelector('#studio-prog-repeat-warnings');
+
+        const state = {
+            sourceId: '',
+            sourceYear: '',
+            touchedId: false,
+            touchedRoute: false,
+            touchedYear: false,
+        };
+
+        /** @returns {Record<string, unknown>} */
+        const sourceRow = () => allPrograms.find((p) => String(p.id) === state.sourceId) || {};
+
+        const syncYearLabels = () => {
+            const year = yearInp ? yearInp.value.trim() : '';
+            root.querySelectorAll('[data-repeat-old-year]').forEach((el) => {
+                el.textContent = state.sourceYear || 'source year';
+            });
+            root.querySelectorAll('[data-repeat-new-year]').forEach((el) => {
+                el.textContent = year || 'new year';
+            });
+        };
+
+        const syncIdentity = () => {
+            const row = sourceRow();
+            if (!row || !row.id) return;
+            const sc = programCardScalars(row);
+            const season = seasonSel ? seasonSel.value : 'Fall';
+            const year = yearInp ? yearInp.value.trim() : '';
+            if (!state.touchedId && idInp) {
+                idInp.value = suggestRepeatProgramId({ sourceId: state.sourceId, season, year });
+            }
+            if (!state.touchedRoute && routeInp) {
+                routeInp.value = suggestRepeatProgramRoute({
+                    sourceRoute: row.routeLink,
+                    sourceId: state.sourceId,
+                    focus: sc.focus,
+                    season,
+                    year,
+                });
+            }
+            syncYearLabels();
+        };
+
+        const hydrateDrawDefaults = async (programId) => {
+            if (!drawSlotsInp) return;
+            drawSlotsInp.value = '100';
+            try {
+                const cfg = await getProgramDrawConfigStudio(programId);
+                if (state.sourceId !== programId) return;
+                const slots = Math.floor(Number(cfg?.totalSlots));
+                if (Number.isFinite(slots) && slots > 0) drawSlotsInp.value = String(slots);
+            } catch {
+                /* keep default */
+            }
+        };
+
+        const applySourceDefaults = () => {
+            const row = sourceRow();
+            if (!row || !row.id) return;
+            const sc = programCardScalars(row);
+            state.sourceYear =
+                programYearFromLocalesRoot(row.localesJson || {}) || String(sc.year || '');
+
+            const nextYear = /^(19|20)\d{2}$/.test(state.sourceYear)
+                ? String(Number(state.sourceYear) + 1)
+                : String(new Date().getFullYear() + 1);
+            state.touchedId = false;
+            state.touchedRoute = false;
+            state.touchedYear = false;
+            if (yearInp) yearInp.value = nextYear;
+            if (orderInp) {
+                const order = Math.floor(Number(row.featuredOrder ?? 0));
+                orderInp.value = String((Number.isFinite(order) && order > 0 ? order : 0) + 1);
+            }
+            syncIdentity();
+            void hydrateDrawDefaults(state.sourceId);
+        };
+
+        const readValues = () => ({
+            sourceId: sourceSel ? sourceSel.value : '',
+            newId: idInp ? idInp.value.trim() : '',
+            newRouteLink: routeInp ? routeInp.value.trim() : '',
+            year: yearInp ? yearInp.value.trim() : '',
+            season: seasonSel ? seasonSel.value : 'Fall',
+            studioStatus: statusSel ? statusSel.value : 'open',
+            visibility: visibilitySel ? visibilitySel.value : 'private',
+            featuredOrder: orderInp ? Math.floor(Number(orderInp.value)) : NaN,
+            replaceYearInCopy: replaceChk ? replaceChk.checked : true,
+            createDraw: drawChk ? drawChk.checked : true,
+            drawActive: drawActiveChk ? drawActiveChk.checked : false,
+            drawTotalSlots: drawSlotsInp ? Math.floor(Number(drawSlotsInp.value)) : NaN,
+            setCurrentSeason: currentSeasonChk ? currentSeasonChk.checked : false,
+        });
+
+        /**
+         * @param {{ errors: string[], warnings: string[] }} result
+         */
+        const renderProblems = (result) => {
+            if (errorsEl) {
+                errorsEl.innerHTML = result.errors
+                    .map((e) => `<div>${escapeHtml(e)}</div>`)
+                    .join('');
+                errorsEl.style.display = result.errors.length ? 'block' : 'none';
+            }
+            if (warningsEl) {
+                warningsEl.innerHTML = result.warnings
+                    .map((w) => `<div>${escapeHtml(w)}</div>`)
+                    .join('');
+                warningsEl.style.display = result.warnings.length ? 'block' : 'none';
+            }
+            if (submitBtn) submitBtn.disabled = result.errors.length > 0;
+        };
+
+        const check = () => {
+            const values = readValues();
+            const result = validateProgramRepeat({
+                existingPrograms: allPrograms,
+                sourceId: values.sourceId,
+                newId: values.newId,
+                newRouteLink: values.newRouteLink,
+                year: values.year,
+            });
+            renderProblems(result);
+            return { values, result };
+        };
+
+        const resyncIfSuggested = () => {
+            if (!state.touchedId || !state.touchedRoute) syncIdentity();
+            else syncYearLabels();
+            check();
+        };
+
+        sourceSel?.addEventListener('change', () => {
+            state.sourceId = sourceSel.value;
+            applySourceDefaults();
+            check();
+        });
+        seasonSel?.addEventListener('change', resyncIfSuggested);
+        yearInp?.addEventListener('input', () => {
+            state.touchedYear = true;
+            resyncIfSuggested();
+        });
+        idInp?.addEventListener('input', () => {
+            state.touchedId = true;
+            check();
+        });
+        routeInp?.addEventListener('input', () => {
+            state.touchedRoute = true;
+            check();
+        });
+        form?.addEventListener('submit', async (ev) => {
+            ev.preventDefault();
+            const { values, result } = check();
+            if (!result.ok) return;
+            if (submitBtn) {
+                submitBtn.disabled = true;
+                submitBtn.textContent = 'CREATING…';
+            }
+            try {
+                const res = await repeatProgramStudio({
+                    sourceId: values.sourceId,
+                    newId: values.newId,
+                    newRouteLink: values.newRouteLink,
+                    year: values.year,
+                    season: values.season,
+                    studioStatus: values.studioStatus,
+                    visibility: values.visibility,
+                    featuredOrder: Number.isFinite(values.featuredOrder)
+                        ? values.featuredOrder
+                        : null,
+                    replaceYearInCopy: values.replaceYearInCopy,
+                    createDraw: values.createDraw,
+                    drawActive: values.drawActive,
+                    drawTotalSlots:
+                        Number.isFinite(values.drawTotalSlots) && values.drawTotalSlots > 0
+                            ? values.drawTotalSlots
+                            : null,
+                    setCurrentSeason: values.setCurrentSeason,
+                });
+                close();
+                if (searchInput instanceof HTMLInputElement) searchInput.value = res.id;
+                await load();
+                const bits = [
+                    `Created ${res.id} at ${res.routeLink}.`,
+                    `Run dates and ${res.keyDateCount} key date(s) set to TBA.`,
+                    res.replacedYearCount
+                        ? `${res.replacedYearCount} year reference(s) updated in copy.`
+                        : '',
+                    res.clearedConfirmedArtists
+                        ? `Cleared the confirmed artist list in ${res.clearedConfirmedArtists} locale(s).`
+                        : '',
+                    res.draw
+                        ? `Draw ready (${res.draw.active ? 'open' : 'closed'}, ${res.draw.totalSlots} slots).`
+                        : 'Draw settings skipped.',
+                    res.currentSeasonSet ? 'Set as the current season.' : '',
+                    ...res.warnings,
+                ].filter(Boolean);
+                show(res.warnings.length ? 'warn' : 'ok', bits.join(' '));
+            } catch (e) {
+                if (submitBtn) {
+                    submitBtn.disabled = false;
+                    submitBtn.textContent = 'CREATE PROGRAM';
+                }
+                renderProblems({
+                    errors: [e instanceof Error ? e.message : String(e)],
+                    warnings: result.warnings,
+                });
+            }
+        });
+
+        state.sourceId = sourceSel?.value || String(initialSourceId || sorted[0].id);
+        applySourceDefaults();
+        check();
+    };
 
     mainEl.querySelector('#studio-programs-batch-json')?.addEventListener('change', async (ev) => {
         const input = ev.target;
@@ -7173,6 +7580,14 @@ async function initPrograms(mainEl) {
     });
 
     mainEl.querySelector('#studio-program-add')?.addEventListener('click', () => openProgramModal(null, load));
+    const repeatProgramBtn = /** @type {HTMLButtonElement | null} */ (
+        mainEl.querySelector('#studio-program-repeat')
+    );
+    if (repeatProgramBtn) {
+        repeatProgramBtn.disabled = !canEditPrograms;
+        if (!canEditPrograms) repeatProgramBtn.title = 'Requires Programs edit permission';
+        repeatProgramBtn.addEventListener('click', () => openRepeatProgramModal(''));
+    }
     mainEl.querySelector('#studio-programs-refresh')?.addEventListener('click', () => load());
     mainEl.querySelector('#studio-programs-search')?.addEventListener('input', () => applyProgramFilter());
 
@@ -7728,6 +8143,8 @@ async function initJournal(mainEl) {
     let layoutRows = [];
     /** @type {Array<Record<string, unknown>>} */
     let allEntries = [];
+    /** Journal entry ids flagged "Members only" on the canister. @type {Set<string>} */
+    let memberOnlyJournalIds = new Set();
     /** @type {Array<Record<string, unknown>>} */
     let eventsList = [];
     /** @type {Array<Record<string, unknown>>} */
@@ -8013,15 +8430,19 @@ async function initJournal(mainEl) {
     async function load() {
         if (tbody) tbody.innerHTML = '<tr><td colspan="6">Loading…</td></tr>';
         if (entriesTbody) entriesTbody.innerHTML = '<tr><td colspan="6">Loading…</td></tr>';
-        const [layout, entries, events, roster, carouselCfg] = await Promise.all([
+        const [layout, entries, events, roster, carouselCfg, memberOnlyIndex] = await Promise.all([
             adminGetJournalLayoutStudio().catch(() => []),
             getJournalEntries().catch(() => []),
             getEventsList().catch(() => []),
             getArtists().catch(() => []),
             getHomeJournalCarouselStudio().catch(() => ({ entryIds: [], updatedAt: '' })),
+            getMemberOnlyContentIndex().catch(() => ({ videoIds: [], journalIds: [] })),
         ]);
         layoutRows = (Array.isArray(layout) ? layout : []).map((r) => ({ ...r }));
         allEntries = entries;
+        memberOnlyJournalIds = new Set(
+            (Array.isArray(memberOnlyIndex?.journalIds) ? memberOnlyIndex.journalIds : []).map(String),
+        );
         eventsList = events;
         artists = roster;
         carouselEntryIds = Array.isArray(carouselCfg?.entryIds)
@@ -8088,8 +8509,9 @@ async function initJournal(mainEl) {
                 const path = journalEntryPublicPath(/** @type {Record<string, unknown>} */ (entry));
                 const previewUrl = path.startsWith('http') ? path : `${origin}${path.startsWith('/') ? path : `/${path}`}`;
                 const updated = formatStudioDate(entry?.updatedAt);
+                const memberOnly = memberOnlyJournalIds.has(id);
                 return `<tr data-je-id="${escapeHtml(id)}">
-                <td>${escapeHtml(title)}</td>
+                <td>${escapeHtml(title)}${memberOnly ? ' <span class="studio-pill">Members only</span>' : ''}</td>
                 <td>${journalStudioStatusPill(status)}</td>
                 <td>${journalStudioOnPageChip(onPage)}</td>
                 <td>
@@ -8111,7 +8533,11 @@ async function initJournal(mainEl) {
             btn.addEventListener('click', async () => {
                 const id = btn.getAttribute('data-id');
                 const row = await getJournalEntryForStudio(id || '');
-                openJournalEntryModal(row, load, {});
+                openJournalEntryModal(
+                    row ? { ...row, memberOnly: memberOnlyJournalIds.has(String(id ?? '')) } : row,
+                    load,
+                    {},
+                );
             });
         });
         entriesTbody.querySelectorAll('.studio-je-add-page').forEach((btn) => {
@@ -8738,9 +9164,10 @@ function openStudioUserManageModal(row, onSaved, onRefreshUsersList, contact = n
             <select id="studio-user-edit-status" class="studio-select studio-user-manage-select" aria-label="Account status">
               <option value="pending" ${curStatus === 'pending' ? 'selected' : ''}>pending</option>
               <option value="active" ${curStatus === 'active' ? 'selected' : ''}>active</option>
-              <option value="suspended" ${curStatus === 'suspended' ? 'selected' : ''}>suspended</option>
+              <option value="suspended" ${curStatus === 'suspended' ? 'selected' : ''}>disabled (suspended)</option>
             </select>
           </div>
+          <p class="studio-muted studio-user-manage-hint">Disabled closes Studio access for staff/collaborator accounts and keeps membership, contacts, and artist links intact. The roster <strong>Disable</strong> / <strong>Enable</strong> buttons write the same status in one click.</p>
         </section>
 
         <section class="studio-user-manage-section">
@@ -9513,6 +9940,8 @@ async function initUsers(mainEl) {
     let linkedArtistLabelById = new Map();
     /** @type {Map<string, { firstName: string, lastName: string, fullName: string, email: string }>} */
     let contactByPrincipal = new Map();
+    /** Signed-in admin principal — used to block self-disable in the roster. */
+    let selfPrincipal = '';
 
     const membershipCellHtml = (r) => escapeHtml(studioMembershipCellLabel(r));
 
@@ -9566,20 +9995,28 @@ async function initUsers(mainEl) {
                     const contactName = contact?.fullName || [contact?.firstName, contact?.lastName].filter(Boolean).join(' ');
                     const contactEmail = contact?.email || '';
                     const updated = formatStudioAccountUpdatedAt(r.updatedAt);
-                    return `<tr>
+                    const disabled = studioAccountIsDisabled(r);
+                    const nextStatus = studioAccountStatusToggleTarget(r);
+                    const toggleLabel = studioAccountStatusToggleLabel(r);
+                    const selfDisableBlocked =
+                        nextStatus === 'suspended' && !!studioAccountDisableBlockedReason(r, selfPrincipal);
+                    return `<tr${disabled ? ' class="is-account-disabled"' : ''}>
                 <td><span class="studio-user-sub-dot ${studioMembershipDotClass(r)}" title="Subscription health" aria-hidden="true"></span></td>
                 <td><span class="studio-identity-short" title="${escapeHtml(r.principal)}">${escapeHtml(shortPrincipalDisplay(r.principal))}</span></td>
                 <td>${contactName ? escapeHtml(contactName) : '—'}</td>
                 <td>${contactEmail ? escapeHtml(contactEmail) : '—'}</td>
                 <td>${escapeHtml(r.role)}</td>
-                <td>${escapeHtml(r.status)}</td>
+                <td><span class="${studioAccountStatusBadgeClass(r.status)}" title="${escapeHtml(studioAccountStatusTitle(r.status))}">${escapeHtml(studioAccountStatusLabel(r.status))}</span></td>
                 <td>${membershipCellHtml(r)}</td>
                 <td>${escapeHtml(studioTrialStatusLabel(r))}</td>
                 <td><span class="studio-muted" title="${escapeHtml(r.stripeCurrentPeriodEnd || '')}">${escapeHtml(formatSubscriptionPeriodEnd(r.stripeCurrentPeriodEnd))}</span></td>
                 <td>${linkedArtistLabel ? escapeHtml(linkedArtistLabel) : '—'}</td>
                 <td>${r.linkedOrgId ? escapeHtml(String(r.linkedOrgId)) : '—'}</td>
                 <td><span class="studio-muted" title="${escapeHtml(updated.title)}">${escapeHtml(updated.label)}</span></td>
-                <td><button type="button" class="studio-btn-primary studio-user-manage" data-principal="${escapeHtml(r.principal)}">Manage</button></td>
+                <td class="studio-td-actions"><div class="studio-user-row-actions">
+                    <button type="button" class="studio-btn-primary studio-user-manage" data-principal="${escapeHtml(r.principal)}">Manage</button>
+                    <button type="button" class="studio-btn-ghost${disabled ? '' : ' studio-btn-danger-quiet'} studio-user-status-toggle" data-user-status-toggle data-principal="${escapeHtml(r.principal)}" aria-label="${escapeHtml(toggleLabel)} account ${escapeHtml(shortPrincipalDisplay(r.principal))}"${selfDisableBlocked ? ' disabled title="You cannot disable the account you are signed in with."' : ''}>${escapeHtml(toggleLabel)}</button>
+                </div></td>
             </tr>`;
                 }
             )
@@ -9587,6 +10024,13 @@ async function initUsers(mainEl) {
     };
 
     try {
+        try {
+            const { getAuthSnapshot } = await import('../../utils/icAuth.js');
+            const snap = await getAuthSnapshot();
+            selfPrincipal = snap?.principal ? snap.principal.toText() : '';
+        } catch {
+            selfPrincipal = '';
+        }
         const actor = await getFusionBackendActor();
         if (typeof actor.getAccountForCaller === 'function') {
             const acc = await actor.getAccountForCaller();
@@ -9714,11 +10158,96 @@ async function initUsers(mainEl) {
             });
         }
 
+        /**
+         * Roster Disable / Enable: writes `status` (`suspended` / `active`) on the full account
+         * payload so membership, contacts, and artist/org links survive the change.
+         * @param {Element} toggleBtn
+         */
+        const handleAccountStatusToggle = async (toggleBtn) => {
+            const p = toggleBtn.getAttribute('data-principal') || '';
+            if (!p) return;
+            const row = allPairs.find((x) => x.principal === p);
+            if (!row) return;
+            const nextStatus = studioAccountStatusToggleTarget(row);
+            const isDisable = nextStatus === 'suspended';
+            const blocked = studioAccountDisableBlockedReason(row, selfPrincipal);
+            if (blocked) {
+                const { openStudioNoticeDialog } = await import('../../utils/studioModal.js');
+                await openStudioNoticeDialog({ title: 'Cannot disable account', paragraphs: [blocked] });
+                return;
+            }
+            const contact = contactByPrincipal.get(p) || null;
+            const who =
+                contact?.fullName ||
+                contact?.email ||
+                shortPrincipalDisplay(row.principal);
+            const roleLabel = String(row.role || 'member');
+            const paragraphs = isDisable
+                ? [
+                      `Disable ${who} (${roleLabel})?`,
+                      'The canister account status changes to suspended and the row shows Disabled. Studio access closes for staff and collaborator accounts until the account is enabled again.',
+                      'Membership, billing, contact details, and linked artist/org records are kept — cancel any subscription separately under Finance if needed.',
+                  ]
+                : [
+                      `Enable ${who} (${roleLabel})?`,
+                      'The canister account status returns to active. Staff and collaborator accounts regain Studio access.',
+                  ];
+            if (isDisable) {
+                const adminWarning = studioAccountAdminWarning(row);
+                if (adminWarning) paragraphs.push(adminWarning);
+            }
+            const { openStudioConfirmDialog } = await import('../../utils/studioModal.js');
+            const confirmed = await openStudioConfirmDialog({
+                title: isDisable ? 'Disable account' : 'Enable account',
+                paragraphs,
+                confirmLabel: isDisable ? 'Disable account' : 'Enable account',
+                danger: isDisable,
+            });
+            if (!confirmed) return;
+            const raw = row.rawAccount;
+            if (!raw || typeof raw !== 'object') {
+                if (syncMsg) syncMsg.textContent = 'Account payload is missing — reload Users and try again.';
+                return;
+            }
+            const btn = toggleBtn instanceof HTMLButtonElement ? toggleBtn : null;
+            const prevLabel = btn?.textContent || '';
+            if (btn) {
+                btn.disabled = true;
+                btn.textContent = studioAccountStatusToggleBusyLabel(row);
+            }
+            if (syncMsg) syncMsg.textContent = isDisable ? 'Disabling account…' : 'Enabling account…';
+            try {
+                await adminUpsertUserAccountStudio(p, buildStudioAccountStatusPayload(raw, nextStatus));
+                allPairs = await getAccountsForStudio();
+                renderTable();
+                if (syncMsg) {
+                    syncMsg.textContent = isDisable
+                        ? 'Account disabled. Studio access is closed until it is enabled again.'
+                        : 'Account enabled.';
+                }
+            } catch (err) {
+                if (syncMsg) {
+                    syncMsg.textContent = `Could not ${isDisable ? 'disable' : 'enable'} account: ${
+                        err instanceof Error ? err.message : String(err)
+                    }`;
+                }
+                if (btn) {
+                    btn.disabled = false;
+                    btn.textContent = prevLabel;
+                }
+            }
+        };
+
         if (tbody && !tbody.dataset.studioUserManageBound) {
             tbody.dataset.studioUserManageBound = '1';
             tbody.addEventListener('click', (e) => {
                 const t = e.target;
                 if (!(t instanceof Element)) return;
+                const toggleBtn = t.closest('[data-user-status-toggle]');
+                if (toggleBtn && tbody.contains(toggleBtn)) {
+                    void handleAccountStatusToggle(toggleBtn);
+                    return;
+                }
                 const btn = t.closest('.studio-user-manage');
                 if (!btn || !tbody.contains(btn)) return;
                 const p = btn.getAttribute('data-principal');

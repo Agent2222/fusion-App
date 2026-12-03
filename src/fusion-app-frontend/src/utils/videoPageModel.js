@@ -1,10 +1,21 @@
 /**
  * Community video library — map canister records ↔ hero/grid feature items.
  */
-import { featureItemWithoutFlags } from './communityPageDefaults.js';
 import { sanitizePublicSlugSegment } from './artistSlug.js';
 
 /** @typedef {Record<string, unknown>} CommunityVideoRecord */
+
+/**
+ * Strip leader-only flags (`isHero` / `visible`) from a feature item.
+ *
+ * @param {Record<string, unknown>} item
+ * @returns {Record<string, unknown>}
+ */
+export function featureItemWithoutFlags(item) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return {};
+    const { isHero: _isHero, visible: _visible, ...rest } = /** @type {Record<string, unknown>} */ (item);
+    return { ...rest };
+}
 
 /**
  * @param {unknown} headline

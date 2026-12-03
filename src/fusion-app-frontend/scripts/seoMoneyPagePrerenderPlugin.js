@@ -58,7 +58,7 @@ const MONEY_PAGES = [
         h1: 'Artists on Fusion',
         bodyHtml: `
 <p>Discover artists in Fusion\u2019s curated art network. Browse profiles of practicing artists connected through Japan-based residency programs.</p>
-<p><a href="${ORIGIN}/programs">Japan artist residency programs</a> · <a href="${ORIGIN}/gallery-access">Gallery access</a> · <a href="${ORIGIN}/community">Community</a></p>
+<p><a href="${ORIGIN}/programs">Japan artist residency programs</a> · <a href="${ORIGIN}/gallery-access">Gallery access</a> · <a href="${ORIGIN}/videos">Videos</a></p>
 `.trim(),
     },
     {
@@ -95,18 +95,6 @@ const MONEY_PAGES = [
         bodyHtml: `
 <p>Gallery access through Fusion\u2019s curated art network \u2014 studio visits, artist introductions, and previews for galleries and collectors.</p>
 <p><a href="${ORIGIN}/artists">Artists</a> · <a href="${ORIGIN}/programs">Programs</a> · <a href="${ORIGIN}/join-network">Join the network</a></p>
-`.trim(),
-    },
-    {
-        outDir: 'community',
-        title: 'Community | Curated Art Network | Fusion',
-        description:
-            'Community inside Fusion\u2019s curated art network \u2014 artists, galleries, curators, and collectors connected through programs rooted in Japan.',
-        canonicalPath: '/community',
-        h1: 'Community',
-        bodyHtml: `
-<p>Artists, galleries, curators, and collectors connected through Fusion\u2019s programs rooted in Japan. Events, sessions, and network features.</p>
-<p><a href="${ORIGIN}/programs">Programs</a> · <a href="${ORIGIN}/artists">Artists</a> · <a href="${ORIGIN}/join-network">Join the network</a></p>
 `.trim(),
     },
     {

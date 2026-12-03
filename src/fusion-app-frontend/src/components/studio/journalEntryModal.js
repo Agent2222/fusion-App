@@ -2,6 +2,7 @@ import '../../styles/studioJournalEntry.css';
 import { openStudioModal } from '../../utils/studioModal.js';
 import {
     getDataSource,
+    setJournalMemberOnlyStudio,
     studioReinterpretWithPrompt,
     studioTranslateEnToJa,
     upsertJournalStudio,
@@ -222,6 +223,13 @@ export function openJournalEntryModal(existing, onDone, opts = {}) {
           <span>Status</span>
           <select name="entryStatus" class="studio-select">${statusOpts}</select>
         </label>
+        <label class="studio-journal-composer__field studio-journal-composer__field--inline">
+          <span>Members only</span>
+          <span class="studio-journal-composer__toggle">
+            <input type="checkbox" name="memberOnly" id="studio-je-member-only" ${existing?.memberOnly ? 'checked' : ''} />
+            <span>Off keeps the entry public (default)</span>
+          </span>
+        </label>
         <label class="studio-journal-composer__field">
           <span>Entry ID${isNewEntry ? '' : ' (internal)'}</span>
           <input name="id" required class="studio-input" value="${escapeHtml(String(j.id))}" ${isNewEntry ? '' : 'readonly'} />
@@ -285,6 +293,7 @@ export function openJournalEntryModal(existing, onDone, opts = {}) {
             link: String(fd.get('link') || ''),
             imageSrc: String(fd.get('imageSrc') || ''),
             entryStatus: String(fd.get('entryStatus') || 'draft'),
+            memberOnly: Boolean(root.querySelector('#studio-je-member-only')?.checked),
             titleEn: titleEnEl instanceof HTMLInputElement ? titleEnEl.value : '',
             titleJa: titleJaEl instanceof HTMLInputElement ? titleJaEl.value : '',
             bodyEn: bodyEnEl instanceof HTMLElement ? readEditorBodyHtml(bodyEnEl) : '',
@@ -641,6 +650,16 @@ export function openJournalEntryModal(existing, onDone, opts = {}) {
                 entryStatus: state.entryStatus,
                 localesJson: JSON.stringify({ en, ja }),
             });
+            try {
+                await setJournalMemberOnlyStudio(state.id, state.memberOnly);
+            } catch (memberErr) {
+                setStatus(
+                    'error',
+                    `Entry saved, but the “Members only” flag failed: ${
+                        memberErr instanceof Error ? memberErr.message : String(memberErr)
+                    }`,
+                );
+            }
             markSavedSnapshot();
             close();
             if (typeof opts.afterJournalSave === 'function') {

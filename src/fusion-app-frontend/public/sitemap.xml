@@ -9,7 +9,6 @@
   <url><loc>https://fusionart.world/editions</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>
   <url><loc>https://fusionart.world/gallery-access</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>
   <url><loc>https://fusionart.world/context</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>
-  <url><loc>https://fusionart.world/community</loc><changefreq>weekly</changefreq><priority>0.6</priority></url>
   <url><loc>https://fusionart.world/videos</loc><changefreq>weekly</changefreq><priority>0.6</priority></url>
   <url><loc>https://fusionart.world/contact</loc><changefreq>yearly</changefreq><priority>0.4</priority></url>
 </urlset>

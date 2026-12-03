@@ -1,5 +1,6 @@
 import { navigate } from '../../router.js';
 import { captureVideosEvent } from '../../utils/videosPosthog.js';
+import { membersOnlyText } from '../../utils/memberGate.js';
 
 function esc(s) {
     return String(s ?? '')
@@ -79,10 +80,12 @@ class VideosFeed extends HTMLElement {
                               ? firstText(raw?.headlineJa, raw?.headlineEn, line)
                               : firstText(raw?.headlineEn, raw?.headlineJa, line);
                       const active = i === this._activeIndex;
+                      const memberOnly = raw?.memberOnly === true;
                       return `
                     <article class="vf-card ${active ? 'is-active' : ''}" data-index="${i}">
                         <div class="vf-media" style="${displayImage ? `background-image:url(${esc(displayImage)})` : ''}">
                             ${displayImage ? '' : '<span class="vf-ph">Video</span>'}
+                            ${memberOnly ? `<span class="vf-badge">${esc(membersOnlyText('badge', loc))}</span>` : ''}
                             <div class="vf-cap">
                                 <strong>${esc(title)}</strong>
                                 <span>${esc(line)}</span>
@@ -104,6 +107,7 @@ class VideosFeed extends HTMLElement {
                 .vf-card.is-active { border-color: var(--fg, #111); }
                 .vf-media { position: relative; aspect-ratio: 16/9; background: #ddd center/cover no-repeat; overflow: hidden; }
                 .vf-ph { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #999; }
+                .vf-badge { position: absolute; top: 0.5rem; left: 0.5rem; z-index: 2; padding: 0.14rem 0.45rem; border: 1px solid rgba(255,255,255,0.9); border-radius: 999px; background: rgba(0,0,0,0.35); color: #fff; font-size: 0.6rem; letter-spacing: 0.12em; text-transform: uppercase; }
                 .vf-cap { position: absolute; left: 0; right: 0; bottom: 0; padding: 0.75rem; background: linear-gradient(transparent, rgba(0,0,0,0.72)); color: #fff; }
                 .vf-cap strong { display: block; font-size: 0.95rem; }
                 .vf-cap span { display: block; font-size: 0.72rem; opacity: 0.9; margin-top: 0.2rem; }

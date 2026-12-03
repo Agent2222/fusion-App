@@ -4,6 +4,33 @@
  */
 
 /**
+ * Program run dates can be placeholders (`TBA`) for upcoming cycles created via
+ * Studio → Repeat Program; they must render as-is, never as `2027年TBA`.
+ * @param {string} value
+ * @returns {boolean}
+ */
+function isPlaceholderProgramDate(value) {
+    return /^(tba|tbd|to be announced|to be confirmed|未定)$/i.test(String(value || '').trim());
+}
+
+/**
+ * Compact start–end line for program cards (`October 10 - 15`).
+ * Collapses placeholder runs so upcoming programs created via Studio → Repeat Program
+ * do not render `TBA - TBA`.
+ * @param {unknown} startDate
+ * @param {unknown} endDate
+ * @returns {string}
+ */
+export function formatProgramRunDateRangeLine(startDate, endDate) {
+    const s = String(startDate ?? '').trim();
+    const e = String(endDate ?? '').trim();
+    if (!s && !e) return '';
+    if (!e) return s;
+    if (!s) return e;
+    return s === e ? s : `${s} - ${e}`;
+}
+
+/**
  * @param {Record<string, unknown> | null | undefined} run — merged program card (`current`)
  * @param {string} locale
  * @returns {{ start: string, end: string } | null}
@@ -14,6 +41,9 @@ export function buildProgramRunSidebarDateLines(run, locale) {
     const s = String(run.startDate ?? '').trim();
     const e = String(run.endDate ?? '').trim();
     if (!s && !e) return null;
+    if (isPlaceholderProgramDate(s) || isPlaceholderProgramDate(e)) {
+        return { start: s, end: e };
+    }
     if (locale === 'ja') {
         return { start: formatJaStart(s, y), end: formatJaEnd(s, e, y) };
     }

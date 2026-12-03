@@ -1,10 +1,16 @@
 /**
  * Meta Pixel bootstrap (bundled in main entry — CSP + no separate asset).
  * Use `window.fbq` for init: bare `fbq` is not valid in ESM.
+ * Skipped on local dev hosts so live-data dev sessions do not pollute production audiences
+ * (`VITE_PUBLIC_TRACKING_ALLOW_LOCAL=true` opts back in — see `docs/LOCAL_DEV_LIVE_DATA.md`).
  * @see https://developers.facebook.com/docs/meta-pixel
  */
+import { shouldEnableWebTracking } from './trackingEnvironment.js';
+
 if (typeof window === "undefined") {
   // noop (tests / SSR)
+} else if (!shouldEnableWebTracking()) {
+  // noop (local dev host)
 } else {
   !(function (f, b, e, v, n, t, s) {
     if (f.fbq) return;

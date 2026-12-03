@@ -7,6 +7,7 @@ import {
     subscribeDataSource,
 } from '../utils/database.js';
 import { firstNonEmptyString } from '../utils/localeFallback.js';
+import { formatProgramRunDateRangeLine } from '../utils/programSidebarRunDates.js';
 
 function toProgramBlockData(enCard, jaCard) {
     return {
@@ -16,7 +17,7 @@ function toProgramBlockData(enCard, jaCard) {
             focus: enCard.focus || '',
             imageAlt: enCard.focus || enCard.imageAlt || 'Program',
             location: enCard.location,
-            season: `${enCard.startDate} - ${enCard.endDate}`,
+            season: formatProgramRunDateRangeLine(enCard.startDate, enCard.endDate),
             year: enCard.year,
             briefDescription: enCard.briefDescription || '',
             totalSlots: enCard.totalSlots || 0,
@@ -27,7 +28,7 @@ function toProgramBlockData(enCard, jaCard) {
             focus: jaCard.focus || '',
             imageAlt: jaCard.focus || jaCard.imageAlt || 'プログラム',
             location: jaCard.location,
-            season: `${jaCard.startDate} - ${jaCard.endDate}`,
+            season: formatProgramRunDateRangeLine(jaCard.startDate, jaCard.endDate),
             year: jaCard.year,
             briefDescription: jaCard.briefDescription || '',
             totalSlots: jaCard.totalSlots || 0,

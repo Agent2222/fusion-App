@@ -4,25 +4,52 @@ import "./components/subComponents/page-transition.js";
 /** Must run before `router` so `customElements.define('app-loadscreen')` runs before `new Router()` → `handleRoute` (program auto-enter calls `performEnterSite` on the upgraded element). */
 import "./components/shared/loadscreen.js";
 import { router } from "./router.js";
-import { DEV_MODE } from "./config.js";
+import {
+  DEV_MODE,
+  getPublicDataSourcePreference,
+  MAINNET_FUSION_APP_BACKEND_CANISTER_ID,
+} from "./config.js";
+import { isLocalDevHostname, shouldEnableWebTracking } from "./utils/trackingEnvironment.js";
 import "./index.css";
 import posthog from "posthog-js";
 import { registerFusionAttribution } from "./utils/attribution.js";
 import { metaTrackPageView } from "./utils/metaPixel.js";
 
+/**
+ * Local dev prefers live mainnet data (see `docs/LOCAL_DEV_LIVE_DATA.md`), so analytics are
+ * disabled on localhost by default to keep production dashboards clean.
+ * `VITE_PUBLIC_TRACKING_ALLOW_LOCAL=true` opts back in.
+ */
+const TRACKING_ENABLED = shouldEnableWebTracking();
+
 /** Set `VITE_PUBLIC_POSTHOG_KEY` (and optionally `VITE_PUBLIC_POSTHOG_HOST`) in the build env for production analytics. */
 const POSTHOG_KEY = import.meta.env.VITE_PUBLIC_POSTHOG_KEY;
-if (POSTHOG_KEY) {
+if (POSTHOG_KEY && TRACKING_ENABLED) {
   posthog.init(POSTHOG_KEY, {
     api_host: import.meta.env.VITE_PUBLIC_POSTHOG_HOST,
     defaults: "2026-01-30",
   });
   registerFusionAttribution();
+} else if (POSTHOG_KEY && !TRACKING_ENABLED) {
+  console.info(
+    "[PostHog] Disabled on local dev host — set VITE_PUBLIC_TRACKING_ALLOW_LOCAL=true to send events from localhost.",
+  );
 } else if (DEV_MODE) {
   console.warn(
     "[PostHog] VITE_PUBLIC_POSTHOG_KEY is unset; events are not initialized. Set it in deploy for analytics.",
   );
 }
+
+/** One-line boot banner so it is obvious which data source a local session is reading. */
+if (DEV_MODE || isLocalDevHostname()) {
+  const source = getPublicDataSourcePreference();
+  console.info(
+    "[Fusion] Data source:",
+    source === "live" ? `live → mainnet ${MAINNET_FUSION_APP_BACKEND_CANISTER_ID}` : "test → bundled fixtures",
+    "(override: localStorage['fusion-data-source'])",
+  );
+}
+
 import faviconUrl from "./assets/favicon.ico";
 import "./assets/momochidori VF.js";
 
@@ -72,10 +99,6 @@ import "./components/subComponents/joinNetwork.js";
 import "./components/subComponents/community-hero.js";
 import "./components/subComponents/videosFeed.js";
 import "./components/subComponents/exclusive-content-highlight.js";
-import "./components/subComponents/community-connect.js";
-import "./components/subComponents/community-network-cards.js";
-import "./components/subComponents/community-upcoming-sessions.js";
-import "./components/subComponents/community-promo-block.js";
 import "./components/subComponents/signInModal.js";
 import "./components/subComponents/artistPreviewModal.js";
 import "./components/subComponents/authBrowserHelp.js";

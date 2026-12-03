@@ -291,6 +291,21 @@
   align-items: center;
   gap: 12px;
 }
+.studio-links-modal .st-image-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.studio-links-modal .st-help.st-image-status {
+  margin: 6px 0 0;
+}
+.studio-links-modal .st-image-status[data-tone="ok"] {
+  color: var(--fusion-ink);
+}
+.studio-links-modal .st-image-status[data-tone="error"] {
+  color: #a12b1f;
+}
 .studio-links-modal .st-image-thumb {
   width: 64px;
   height: 64px;

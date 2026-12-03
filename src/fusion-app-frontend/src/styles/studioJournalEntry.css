@@ -296,6 +296,22 @@
   grid-column: 1 / -1;
 }
 
+.studio-journal-composer__field--inline > .studio-journal-composer__toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.72rem;
+  color: var(--studio-muted, #64748b);
+  min-height: 2.1rem;
+}
+
+.studio-journal-composer__field--inline > .studio-journal-composer__toggle input[type='checkbox'] {
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  accent-color: var(--studio-accent, #111);
+}
+
 .studio-journal-composer__field > span {
   font-size: 0.76rem;
   color: var(--studio-muted, #64748b);

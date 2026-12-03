@@ -6319,6 +6319,69 @@ a.studio-app-payload-link:hover {
   background: #dc2626;
 }
 
+/* Studio → Users: account status (suspended renders as "Disabled") + row actions */
+.studio-user-status-badge {
+  display: inline-block;
+  padding: 0.12rem 0.5rem;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  line-height: 1.5;
+  font-variation-settings: var(--fv-label);
+  white-space: nowrap;
+}
+
+.studio-user-status-badge--active {
+  background: #e7f6ec;
+  border-color: #bfe3cb;
+  color: #166534;
+}
+
+.studio-user-status-badge--pending {
+  background: #fef7e0;
+  border-color: #f3e0a6;
+  color: #8a5a08;
+}
+
+.studio-user-status-badge--suspended {
+  background: #fdecec;
+  border-color: #f2c4c4;
+  color: #a12b1f;
+}
+
+.studio-user-status-badge--unknown {
+  background: #f1f5f9;
+  border-color: #dbe3ec;
+  color: #475569;
+}
+
+.studio-user-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.studio-user-row-actions .studio-btn-primary,
+.studio-user-row-actions .studio-btn-ghost {
+  padding: 0.35rem 0.65rem;
+  font-size: 0.75rem;
+}
+
+.studio-user-row-actions .studio-btn-ghost:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.studio-table tbody tr.is-account-disabled > td {
+  color: #8a8f98;
+}
+
+.studio-table tbody tr.is-account-disabled .studio-user-manage {
+  opacity: 0.85;
+}
+
 .studio-td-ready {
   width: 2.5rem;
   text-align: center;

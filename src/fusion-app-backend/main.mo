@@ -219,18 +219,25 @@ persistent actor {
   /// `/journal` page layout (sortOrder + featured); written by Studio; populated from `journalLayoutStable` on upgrade.
   stable var journalLayoutRows : [Types.JournalLayoutRow] = [];
 
-  /// `/community` landing JSON (Studio-managed; validated only by size — clients parse).
+  /// Legacy `/community` landing JSON — the page was removed; the stable slot is retained
+  /// only so the upgrade stays compatible. Never read or written.
   stable var communityPageJsonStable : Text = "{}";
 
-  /// Community video library (`/videos`); Studio “community” / Videos section.
+  /// Community video library (`/videos`); Studio “videos” section.
   stable var communityVideosStable : [(Text, Types.CommunityVideoRecord)] = [];
 
-  /// Featured video ids (max 6) + hero for `/community` landing.
+  /// Featured video ids (max 6) + hero for `/videos`.
   stable var communityFeaturedVideosStable : Types.CommunityFeaturedVideosConfig = {
     featuredVideoIds = [];
     heroVideoId = null;
     updatedAt = "";
   };
+
+  /// Video ids that require an active membership ("Members only"). Absent = public.
+  stable var videoMemberOnlyIdsStable : [Text] = [];
+
+  /// Journal entry ids that require an active membership ("Members only"). Absent = public.
+  stable var journalMemberOnlyIdsStable : [Text] = [];
 
   /// Home page journal hero carousel (max 3 entry ids, manual order).
   stable var homeJournalCarouselStable : Types.HomeJournalCarouselConfig = {
@@ -9343,6 +9350,11 @@ persistent actor {
 
   /// Max URL length for profile hero image (HTTPS / asset ref).
   private let maxProfileImageUrlLen : Nat = 4096;
+
+  /// RETIRED — the `/community` landing JSON endpoints are gone, but this actor-level `let`
+  /// is implicitly **stable** (enhanced orthogonal persistence), so dropping it fails the
+  /// upgrade compatibility check (M0169). Keep it here as dead state until an explicit
+  /// migration function is written, then remove both this line and the migration together.
   private let maxCommunityPageJsonChars : Nat = 500_000;
 
   /// Authenticated artist: update `profile.image` (and `updatedAt`) for the linked roster row only.
@@ -10896,28 +10908,7 @@ persistent actor {
     soundEnvironmentConfigStable := c;
   };
 
-  // ===== Community landing (`/community` — JSON blob; Studio “community” feature) =====
-
-  public query func getCommunityPagePublic() : async Text {
-    communityPageJsonStable;
-  };
-
-  public shared query (msg) func adminGetCommunityPage() : async Text {
-    assertStaffOrAdmin(msg.caller);
-    assertStudioFeatureVisible(msg.caller, "community");
-    communityPageJsonStable;
-  };
-
-  public shared (msg) func adminSetCommunityPage(json : Text) : async () {
-    assertStaffOrAdmin(msg.caller);
-    assertStudioFeatureEdit(msg.caller, "community");
-    if (json.size() > maxCommunityPageJsonChars) {
-      Debug.trap("Community page JSON too large");
-    };
-    communityPageJsonStable := json;
-  };
-
-  // ===== Community videos (`/videos` library + featured row) =====
+  // ===== Community videos (`/videos` library + featured row; Studio “videos” feature) =====
 
   private let maxCommunityFeaturedVideos : Nat = 6;
 
@@ -10987,19 +10978,19 @@ persistent actor {
 
   public shared query (msg) func listCommunityVideos() : async [Types.CommunityVideoRecord] {
     assertStaffOrAdmin(msg.caller);
-    assertStudioFeatureVisible(msg.caller, "community");
+    assertStudioFeatureVisible(msg.caller, "videos");
     sortedAllCommunityVideos();
   };
 
   public shared query (msg) func getCommunityVideo(videoId : Text) : async ?Types.CommunityVideoRecord {
     assertStaffOrAdmin(msg.caller);
-    assertStudioFeatureVisible(msg.caller, "community");
+    assertStudioFeatureVisible(msg.caller, "videos");
     communityVideosById.get(videoId);
   };
 
   public shared (msg) func upsertCommunityVideo(rec : Types.CommunityVideoRecord) : async () {
     assertStaffOrAdmin(msg.caller);
-    assertStudioFeatureEdit(msg.caller, "community");
+    assertStudioFeatureEdit(msg.caller, "videos");
     if (rec.id.size() == 0) { Debug.trap("Video id required") };
     communityVideosById.put(rec.id, rec);
   };
@@ -11009,6 +11000,7 @@ persistent actor {
     switch (communityVideosById.remove(videoId)) {
       case null { false };
       case (?_) {
+        videoMemberOnlyIdsStable := removeMemberOnlyId(videoMemberOnlyIdsStable, videoId);
         let cfg = communityFeaturedVideosStable;
         let filtered = Array.filter<Text>(
           cfg.featuredVideoIds,
@@ -11030,13 +11022,13 @@ persistent actor {
 
   public shared query (msg) func adminGetCommunityFeaturedVideos() : async Types.CommunityFeaturedVideosConfig {
     assertStaffOrAdmin(msg.caller);
-    assertStudioFeatureVisible(msg.caller, "community");
+    assertStudioFeatureVisible(msg.caller, "videos");
     communityFeaturedVideosStable;
   };
 
   public shared (msg) func adminSetCommunityFeaturedVideos(cfg : Types.CommunityFeaturedVideosConfig) : async () {
     assertStaffOrAdmin(msg.caller);
-    assertStudioFeatureEdit(msg.caller, "community");
+    assertStudioFeatureEdit(msg.caller, "videos");
     validateFeaturedVideoIds(cfg.featuredVideoIds);
     switch (cfg.heroVideoId) {
       case null {};
@@ -11107,6 +11099,7 @@ persistent actor {
     switch (journalsById.remove(entryId)) {
       case null { false };
       case (?_) {
+        journalMemberOnlyIdsStable := removeMemberOnlyId(journalMemberOnlyIdsStable, entryId);
         let cfg = homeJournalCarouselStable;
         let filtered = Array.filter<Text>(
           cfg.entryIds,
@@ -11121,6 +11114,74 @@ persistent actor {
         true;
       };
     };
+  };
+
+  // ===== Members-only content (per-item lock; absent id = public) =====
+
+  private func memberOnlyIdsContain(ids : [Text], id : Text) : Bool {
+    for (x in ids.vals()) {
+      if (x == id) { return true };
+    };
+    false;
+  };
+
+  private func addMemberOnlyId(ids : [Text], id : Text) : [Text] {
+    if (memberOnlyIdsContain(ids, id)) { return ids };
+    Array.append(ids, [id]);
+  };
+
+  private func removeMemberOnlyId(ids : [Text], id : Text) : [Text] {
+    Array.filter<Text>(ids, func(x : Text) : Bool { x != id });
+  };
+
+  /// Public: which videos / journal entries currently require membership.
+  public query func getMemberOnlyContentIndex() : async Types.MemberOnlyContentIndex {
+    {
+      videoIds = videoMemberOnlyIdsStable;
+      journalIds = journalMemberOnlyIdsStable;
+    };
+  };
+
+  /// Studio: lock or unlock one video (`memberOnly = false` → public, the default).
+  public shared (msg) func adminSetVideoMemberOnly(videoId : Text, memberOnly : Bool) : async () {
+    assertStaffOrAdmin(msg.caller);
+    assertStudioFeatureEdit(msg.caller, "videos");
+    switch (communityVideosById.get(videoId)) {
+      case null { Debug.trap("Video not found") };
+      case (?_) {};
+    };
+    if (memberOnly) {
+      videoMemberOnlyIdsStable := addMemberOnlyId(videoMemberOnlyIdsStable, videoId);
+    } else {
+      videoMemberOnlyIdsStable := removeMemberOnlyId(videoMemberOnlyIdsStable, videoId);
+    };
+  };
+
+  /// Studio: lock or unlock one journal entry (`memberOnly = false` → public, the default).
+  public shared (msg) func adminSetJournalMemberOnly(entryId : Text, memberOnly : Bool) : async () {
+    assertStaffOrAdmin(msg.caller);
+    assertStudioFeatureEdit(msg.caller, "journal");
+    switch (journalsById.get(entryId)) {
+      case null { Debug.trap("Journal entry not found") };
+      case (?_) {};
+    };
+    if (memberOnly) {
+      journalMemberOnlyIdsStable := addMemberOnlyId(journalMemberOnlyIdsStable, entryId);
+    } else {
+      journalMemberOnlyIdsStable := removeMemberOnlyId(journalMemberOnlyIdsStable, entryId);
+    };
+  };
+
+  /// Integration API (signed playback): may this private storage key be signed without membership?
+  /// True when the key belongs to a video that is **not** flagged members-only.
+  public query func integrationIsPrivateVideoPublic(fullVideoKey : Text) : async Bool {
+    if (fullVideoKey.size() == 0) { return false };
+    for (v in communityVideosById.vals()) {
+      if (v.fullVideoKey == fullVideoKey) {
+        return not memberOnlyIdsContain(videoMemberOnlyIdsStable, v.id);
+      };
+    };
+    false;
   };
 
   // ===== Editions (products) =====
@@ -11212,7 +11273,12 @@ persistent actor {
     await Llm.prompt(#Llama3_1_8B, header # prompt # mid # localeTag # tail # sourceText);
   };
 
-  /// Linked member with active or exempt membership: same LLM as `studioTranslateEnToJa`.
+  /// TEMP (2026-11): Story & World AI suggestions are open to any signed-in member
+  /// account while renewals are being sorted out. Flip back to `true` to restore the
+  /// `#needsSubscription` rejection in {@link assertCallerCanUseMemberWorldLlm}.
+  private let MEMBER_WORLD_LLM_REQUIRES_MEMBERSHIP : Bool = false;
+
+  /// Linked member: same LLM as `studioTranslateEnToJa`.
   private func assertCallerCanUseMemberWorldLlm(caller : Principal) {
     if (Principal.equal(caller, anonPrincipal)) {
       Debug.trap("Anonymous caller");
@@ -11221,7 +11287,11 @@ persistent actor {
       case (#ok) {};
       case (#exempt) {};
       case (#noAccount) { Debug.trap("No account for caller") };
-      case (#needsSubscription) { Debug.trap("Active membership required for world generation") };
+      case (#needsSubscription) {
+        if (MEMBER_WORLD_LLM_REQUIRES_MEMBERSHIP) {
+          Debug.trap("Active membership required for world generation");
+        };
+      };
     };
     switch (accountsByPrincipal.get(caller)) {
       case null { Debug.trap("No account for caller") };

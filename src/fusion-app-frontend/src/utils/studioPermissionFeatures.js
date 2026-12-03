@@ -21,7 +21,6 @@ export const STUDIO_PERMISSION_FEATURE_ROWS = [
     { id: 'products', label: 'Products', group: 'content' },
     { id: 'journal', label: 'Journal', group: 'content' },
     { id: 'sound', label: 'Sound', group: 'content' },
-    { id: 'community', label: 'Community', group: 'content' },
     { id: 'videos', label: 'Videos', group: 'content' },
     { id: 'content', label: 'Content', group: 'content' },
     { id: 'user-studio', label: 'User Studio', group: 'content' },

@@ -1,10 +1,17 @@
 import { getPublicSiteOrigin } from '../config.js';
-import { getJournalEntries, subscribeDataSource } from '../utils/database.js';
+import {
+    getJournalEntries,
+    getMemberOnlyContentIndex,
+    getMembershipAccessForCaller,
+    subscribeDataSource,
+} from '../utils/database.js';
 import { applyDocumentSeo } from '../utils/documentSeo.js';
 import { journalBodyPlainText, normalizeJournalBodyHtml } from '../utils/journalBodyHtml.js';
 import { isJournalEntryPublished } from '../utils/journalPublicVisibility.js';
+import { isMemberOnlyContent, membersOnlyText, resolveContentGate } from '../utils/memberGate.js';
 import { SEO_MEDIA_DEFAULT, withSeoImageAlt } from '../utils/mediaAltSeo.js';
 import { firstNonEmptyString, mergeLocaleDeep } from '../utils/localeFallback.js';
+import { escapeHtml, previewPlainText } from '../utils/textPreview.js';
 
 /**
  * URL segment after `/journal/entry/` (supports numeric ids, `j_…` studio ids, and slug routes).
@@ -70,8 +77,13 @@ export function generateJournalEntryContent() {
                                 <img id="journalEntryImage" src="" alt="${SEO_MEDIA_DEFAULT}" decoding="async" />
                             </div>
                             <div class="journal-entry-body">
+                                <span id="journalEntryBadge" class="journal-entry-badge" hidden></span>
                                 <h1 id="journalEntryTitle" class="journal-entry-title"></h1>
                                 <div id="journalEntryDescription" class="journal-entry-description"></div>
+                                <div id="journalEntryLock" class="journal-entry-lock" hidden>
+                                    <p id="journalEntryLockBody"></p>
+                                    <button type="button" id="journalEntryLockCta" class="journal-entry-lock-cta"></button>
+                                </div>
                             </div>
                         </article>
                         <div id="journalEntryNotFound" class="journal-entry-not-found" hidden>
@@ -95,10 +107,14 @@ let _renderedLocale = '';
 let _activePathKey = null;
 /** @type {Record<string, unknown> | null} */
 let _cachedEntry = null;
+/** @type {{ memberOnly: boolean, canView: boolean, locked: boolean }} */
+let _gate = { memberOnly: false, canView: true, locked: false };
 /** @type {((ev: Event) => void) | null} */
 let _localeListener = null;
 /** @type {(() => void) | null} */
 let _unsubJournalEntry = null;
+/** @type {HTMLElement | null} Lock CTA that already has its listener (re-created on navigation). */
+let _lockCtaBoundEl = null;
 
 /**
  * @param {Record<string, unknown>} entry
@@ -151,14 +167,40 @@ function applyJournalEntry(entry) {
     if (titleEl) titleEl.textContent = title;
 
     const nextBody = normalizeJournalBodyHtml(String(description));
+    /** Members-only + non-member: keep a short teaser, hide the rest of the body. */
+    const locked = _gate.locked;
+    const teaserText = locked ? previewPlainText(journalBodyPlainText(description), 320) : '';
+    const renderedBody = locked
+        ? (teaserText ? `<p>${escapeHtml(teaserText)}</p>` : '')
+        : nextBody;
     const bodyNeedsUpdate =
-        nextBody !== _renderedBodyHtml ||
+        renderedBody !== _renderedBodyHtml ||
         entryKey !== _renderedEntryKey ||
         locale !== _renderedLocale ||
-        (descEl instanceof HTMLElement && descEl.innerHTML !== nextBody);
+        (descEl instanceof HTMLElement && descEl.innerHTML !== renderedBody);
     if (descEl instanceof HTMLElement && bodyNeedsUpdate) {
-        descEl.innerHTML = nextBody;
-        _renderedBodyHtml = nextBody;
+        descEl.innerHTML = renderedBody;
+        _renderedBodyHtml = renderedBody;
+    }
+
+    const badgeEl = document.getElementById('journalEntryBadge');
+    if (badgeEl) {
+        badgeEl.textContent = _gate.memberOnly ? membersOnlyText('badge', locale) : '';
+        setVisible(badgeEl, Boolean(_gate.memberOnly));
+    }
+    const lockEl = document.getElementById('journalEntryLock');
+    const lockBodyEl = document.getElementById('journalEntryLockBody');
+    const lockCtaEl = document.getElementById('journalEntryLockCta');
+    if (lockBodyEl) lockBodyEl.textContent = locked ? membersOnlyText('journalLockedBody', locale) : '';
+    if (lockCtaEl instanceof HTMLElement) {
+        lockCtaEl.textContent = locked ? membersOnlyText('joinCta', locale) : '';
+    }
+    setVisible(lockEl instanceof HTMLElement ? lockEl : null, locked);
+    if (lockCtaEl instanceof HTMLElement && lockCtaEl !== _lockCtaBoundEl) {
+        _lockCtaBoundEl = lockCtaEl;
+        lockCtaEl.addEventListener('click', () => {
+            window.dispatchEvent(new CustomEvent('fusion-open-join-network', { detail: {} }));
+        });
     }
 
     if (article instanceof HTMLElement) article.classList.remove('is-pending');
@@ -168,9 +210,10 @@ function applyJournalEntry(entry) {
     const pageTitle = `${title || 'Journal'} · Fusion`;
     if (document.title !== pageTitle) document.title = pageTitle;
     const pagePath = window.location.pathname;
-    const descText =
-        journalBodyPlainText(description) ||
-        'Editorial entry from Fusion’s art platform and Japan artist residency network.';
+    const descText = locked
+        ? membersOnlyText('journalLockedBody', locale)
+        : journalBodyPlainText(description) ||
+          'Editorial entry from Fusion’s art platform and Japan artist residency network.';
     let imageSrcForOg = nextImg;
     if (imageSrcForOg && !/^https?:\/\//i.test(imageSrcForOg)) {
         const origin = getPublicSiteOrigin();
@@ -206,12 +249,14 @@ function applyJournalEntry(entry) {
         path: pagePath,
         ogType: 'article',
         imageUrl: imageSrcForOg || undefined,
+        /** Locked bodies must not be indexed — only the teaser is public. */
+        robots: locked ? 'noindex, nofollow' : undefined,
         breadcrumbItems: [
             { name: 'Home', path: '/' },
             { name: 'Journal', path: '/journal' },
             { name: String(title || 'Entry').slice(0, 96), path: pagePath },
         ],
-        articleJsonLd: articleLd,
+        articleJsonLd: locked ? undefined : articleLd,
     });
 }
 
@@ -239,7 +284,10 @@ export default function initJournalEntry() {
     }
 
     const run = async () => {
-        const list = await getJournalEntries();
+        const [list, memberOnlyIndex] = await Promise.all([
+            getJournalEntries(),
+            getMemberOnlyContentIndex().catch(() => ({ videoIds: [], journalIds: [] })),
+        ]);
         const entry = pathKey != null ? findJournalByPathSegment(pathKey, list) : null;
 
         const article = document.getElementById('journalEntryDetail');
@@ -247,6 +295,7 @@ export default function initJournalEntry() {
 
         if (pathKey == null || !entry || !isJournalEntryPublished(entry)) {
             _cachedEntry = null;
+            _gate = { memberOnly: false, canView: true, locked: false };
             setVisible(article, false);
             setVisible(notFound, true);
             if (article instanceof HTMLElement) article.classList.add('is-pending');
@@ -259,6 +308,17 @@ export default function initJournalEntry() {
             });
             return;
         }
+
+        const memberOnly = isMemberOnlyContent(memberOnlyIndex, 'journal', entry.id);
+        let access = '';
+        if (memberOnly) {
+            try {
+                access = await getMembershipAccessForCaller();
+            } catch {
+                access = '';
+            }
+        }
+        _gate = resolveContentGate({ memberOnly, access });
 
         _cachedEntry = /** @type {Record<string, unknown>} */ (entry);
         const entryKey = String(entry.id ?? '');

@@ -2350,6 +2350,33 @@
   animation: mpd-story-spin 0.7s linear infinite;
 }
 
+/* Inline outcome of a ✦ suggestion — sits in the AI column so it cannot be missed. */
+.settings-profile-page .mpd-story-col__note {
+  margin: 0.35rem 0 0;
+  color: var(--studio-muted);
+  font-variation-settings: var(--fv-label);
+  font-size: 0.68rem;
+  line-height: 1.35;
+}
+
+.settings-profile-page .mpd-story-col__note:empty {
+  display: none;
+}
+
+.settings-profile-page .mpd-story-col__note[data-mpd-note-kind='ok'] {
+  color: #4f6642;
+}
+
+.settings-profile-page .mpd-story-col__note[data-mpd-note-kind='error'] {
+  color: #b91c1c;
+}
+
+/* Errors keep the raw canister text on `title`; the cursor says "hover me". */
+.settings-profile-page
+  .mpd-story-col__note[data-mpd-note-detail]:not([data-mpd-note-detail='']) {
+  cursor: help;
+}
+
 @keyframes mpd-story-spin {
   to {
     transform: rotate(360deg);

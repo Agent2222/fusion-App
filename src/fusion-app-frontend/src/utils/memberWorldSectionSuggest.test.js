@@ -1,10 +1,14 @@
 import { describe, it, expect } from 'vitest';
 import {
+    ARTIST_CONTEXT_MAX_CHARS,
+    buildStorySectionContext,
     buildWorldSectionPrompt,
+    formatArtistContext,
     parseWorldSectionReply,
     suggestWorldSectionValue,
     translateWorldSectionValue,
     WORLD_SECTION_FIELD_KEYS,
+    WORLD_SECTION_NEEDS_ARTIST_WORDS,
     WORLD_SECTION_SPECS,
 } from './memberWorldSectionSuggest.js';
 
@@ -13,9 +17,32 @@ const LLM_GARBAGE = "I don't see any source text provided for translation.";
 describe('buildWorldSectionPrompt', () => {
     it('names the section and asks for plain text, not JSON', () => {
         const prompt = buildWorldSectionPrompt('practice');
-        expect(prompt).toContain('"practice"');
+        expect(prompt).toContain('"Practice"');
         expect(prompt.match(/no JSON/i)).toBeTruthy();
         expect(prompt).toContain('THIRD PERSON');
+    });
+
+    it('tells the model the Source block is the artist’s own words', () => {
+        const prompt = buildWorldSectionPrompt('practice');
+        expect(prompt).toMatch(/Source block/);
+        expect(prompt).toMatch(/artist's own words/i);
+        expect(prompt).toMatch(/owns the subject/i);
+        expect(prompt).toMatch(/copied verbatim/i);
+    });
+
+    it('forbids inventing themes the artist did not write about', () => {
+        const prompt = buildWorldSectionPrompt('practice');
+        expect(prompt).toMatch(/Never add themes/i);
+        expect(prompt).toMatch(/memory, identity, isolation/i);
+        expect(prompt).toMatch(/keep that character and stay brief/i);
+    });
+
+    it('states how each field is displayed and how long it may be', () => {
+        expect(buildWorldSectionPrompt('practice')).toMatch(/under the artist name/i);
+        expect(buildWorldSectionPrompt('practice')).toContain('ONE sentence');
+        expect(buildWorldSectionPrompt('vision')).toMatch(/displayed large/i);
+        expect(buildWorldSectionPrompt('vision')).toContain('at most 10 words');
+        expect(buildWorldSectionPrompt('context')).toMatch(/three short lines/i);
     });
 
     it('asks for an exact line count on array sections', () => {
@@ -29,11 +56,77 @@ describe('buildWorldSectionPrompt', () => {
         expect(buildWorldSectionPrompt('constructing')).toContain('single blank line');
     });
 
+    it('carries a compact context block only when there is one', () => {
+        expect(buildWorldSectionPrompt('practice')).not.toContain(
+            'ARTIST CONTEXT (stored profile facts',
+        );
+        const withContext = buildWorldSectionPrompt('practice', {
+            context: { name: 'Ada', location: 'Kanazawa' },
+        });
+        expect(withContext).toContain('ARTIST CONTEXT (stored profile facts');
+        expect(withContext).toContain('"name":"Ada"');
+        expect(withContext).toContain('"location":"Kanazawa"');
+        expect(withContext).toMatch(/never print this JSON/i);
+    });
+
     it('covers every editor section and rejects unknown ones', () => {
         for (const field of WORLD_SECTION_FIELD_KEYS) {
-            expect(buildWorldSectionPrompt(field).length).toBeGreaterThan(200);
+            expect(buildWorldSectionPrompt(field).length).toBeGreaterThan(400);
         }
         expect(() => buildWorldSectionPrompt('nope')).toThrow(/Unknown story section/);
+    });
+});
+
+describe('formatArtistContext', () => {
+    it('drops empty values and serialises the rest as compact JSON', () => {
+        expect(formatArtistContext({ name: 'Ada', discipline: '', location: null })).toBe(
+            '{"name":"Ada"}',
+        );
+        expect(formatArtistContext({ name: 'Ada', exhibitions: ['', 'A show'] })).toBe(
+            '{"name":"Ada","exhibitions":["A show"]}',
+        );
+        expect(formatArtistContext({})).toBe('');
+        expect(formatArtistContext('   ')).toBe('');
+    });
+
+    it('keeps the block far smaller than the artist’s own words', () => {
+        const big = formatArtistContext({
+            name: 'Ada',
+            exhibitions: ['x'.repeat(5000)],
+        });
+        expect(big.length).toBeLessThanOrEqual(ARTIST_CONTEXT_MAX_CHARS);
+        const text = formatArtistContext('y'.repeat(5000));
+        expect(text.length).toBeLessThanOrEqual(ARTIST_CONTEXT_MAX_CHARS);
+    });
+});
+
+describe('buildStorySectionContext', () => {
+    it('sends stored facts only — never bio prose or previous world copy', () => {
+        const ctx = JSON.parse(
+            buildStorySectionContext({
+                locales: {
+                    en: {
+                        name: 'Test User',
+                        discipline: 'Painting',
+                        location: { city: 'Berlin', country: 'Germany' },
+                        bio: 'A long bio that used to hijack the rewrite.',
+                        world: { practice: 'Old AI copy about memory and isolation.' },
+                        programs: ['Residency 2024'],
+                        events: { past: { title: 'Group show' } },
+                    },
+                },
+            }),
+        );
+        expect(ctx.name).toBe('Test User');
+        expect(ctx.discipline).toBe('Painting');
+        expect(ctx.location).toBe('Berlin, Germany');
+        expect(ctx.exhibitions).toEqual(['Group show', 'Residency 2024']);
+        expect(JSON.stringify(ctx)).not.toMatch(/hijack|memory and isolation/);
+    });
+
+    it('returns an empty string when there are no facts at all', () => {
+        expect(buildStorySectionContext({ locales: { en: {} } })).toBe('');
+        expect(buildStorySectionContext(undefined)).toBe('');
     });
 });
 
@@ -42,7 +135,9 @@ describe('parseWorldSectionReply', () => {
         expect(parseWorldSectionReply('practice', '```\nPractice: Works in clay.\n```')).toBe(
             'Works in clay.',
         );
-        expect(parseWorldSectionReply('quote', '"A single quiet line"')).toBe('A single quiet line');
+        expect(parseWorldSectionReply('quote', '"A single quiet line"')).toBe(
+            'A single quiet line',
+        );
         expect(parseWorldSectionReply('quote', '“引用”')).toBe('引用');
     });
 
@@ -82,6 +177,18 @@ describe('parseWorldSectionReply', () => {
             /empty suggestion/,
         );
     });
+
+    it('never turns our own failure copy into a suggestion', () => {
+        expect(() =>
+            parseWorldSectionReply(
+                'practice',
+                'AI suggestions need an active membership. Renew your membership, then press ✦ again.',
+            ),
+        ).toThrow(/error message instead of a suggestion/);
+        expect(() =>
+            parseWorldSectionReply('practice', 'Active membership required for world generation'),
+        ).toThrow(/error message instead of a suggestion/);
+    });
 });
 
 describe('translateWorldSectionValue', () => {
@@ -103,25 +210,52 @@ describe('translateWorldSectionValue', () => {
 });
 
 describe('suggestWorldSectionValue', () => {
-    it('calls the LLM with the section prompt and parses the reply', async () => {
+    it('sends the artist’s own words as the Source the model must rewrite', async () => {
         const calls = [];
         const value = await suggestWorldSectionValue('practice', {
-            sourceJson: '{"name":"Ada"}',
+            artistWords: 'I love art, but I love food more.',
+            context: { name: 'Test User' },
             reinterpret: async (prompt, source, tag) => {
                 calls.push({ prompt, source, tag });
-                return 'Works in clay.';
+                return 'Test User works between art and food.';
             },
         });
-        expect(value).toBe('Works in clay.');
+        expect(value).toBe('Test User works between art and food.');
         expect(calls).toHaveLength(1);
-        expect(calls[0].source).toBe('{"name":"Ada"}');
         expect(calls[0].tag).toBe('en');
-        expect(calls[0].prompt).toContain('"practice"');
+        /* Source = the words to rewrite (backend framing), NOT a profile JSON blob. */
+        expect(calls[0].source).toBe('I love art, but I love food more.');
+        expect(calls[0].source.startsWith('{')).toBe(false);
+        expect(calls[0].prompt).toContain('"Practice"');
+        expect(calls[0].prompt).toContain('"name":"Test User"');
+    });
+
+    it('does not need a bio or discipline — the artist’s words are enough', async () => {
+        const value = await suggestWorldSectionValue('practice', {
+            artistWords: 'I love art, but I love food more.',
+            reinterpret: async () => 'Test User works between art and food.',
+        });
+        expect(value).toBe('Test User works between art and food.');
+    });
+
+    it('asks for the artist’s own words before calling the LLM', async () => {
+        let called = false;
+        await expect(
+            suggestWorldSectionValue('practice', {
+                artistWords: '   ',
+                context: { name: 'Ada' },
+                reinterpret: async () => {
+                    called = true;
+                    return 'x';
+                },
+            }),
+        ).rejects.toThrow(WORLD_SECTION_NEEDS_ARTIST_WORDS);
+        expect(called).toBe(false);
     });
 
     it('translates to Japanese when asked', async () => {
         const value = await suggestWorldSectionValue('vision', {
-            sourceJson: '{}',
+            artistWords: 'Own vision copy',
             locale: 'ja',
             reinterpret: async () => 'One\nTwo\nThree\nFour',
             translate: async (s) => `JA ${s}`,
@@ -129,19 +263,13 @@ describe('suggestWorldSectionValue', () => {
         expect(value).toEqual(['JA One', 'JA Two', 'JA Three', 'JA Four']);
     });
 
-    it('needs source material and a reinterpret function', async () => {
+    it('needs a reinterpret function and rejects unknown sections', async () => {
         await expect(
-            suggestWorldSectionValue('practice', {
-                sourceJson: '  ',
-                reinterpret: async () => 'x',
-            }),
-        ).rejects.toThrow(/Add a bio, discipline, or location first/);
-        await expect(suggestWorldSectionValue('practice', { sourceJson: '{}' })).rejects.toThrow(
-            /not available right now/,
-        );
-        await expect(suggestWorldSectionValue('nope', { sourceJson: '{}' })).rejects.toThrow(
-            /Unknown story section/,
-        );
+            suggestWorldSectionValue('practice', { artistWords: 'Own words' }),
+        ).rejects.toThrow(/not available right now/);
+        await expect(
+            suggestWorldSectionValue('nope', { artistWords: 'Own words' }),
+        ).rejects.toThrow(/Unknown story section/);
     });
 });
 

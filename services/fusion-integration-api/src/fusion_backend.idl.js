@@ -158,6 +158,8 @@ export const idlFactory = ({ IDL }) => {
             [IDL.Text],
             ['query'],
         ),
+        /** Private-video storage key → true when the video is not flagged "Members only". */
+        integrationIsPrivateVideoPublic: IDL.Func([IDL.Text], [IDL.Bool], ['query']),
         integrationRecordStripeSubscription: IDL.Func(
             [
                 IDL.Principal,

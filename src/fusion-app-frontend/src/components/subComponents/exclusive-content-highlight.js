@@ -1,6 +1,7 @@
 import { navigate } from '../../router.js';
 import { PH_LOADER_BASE_STYLES, programHeroLoaderHtml } from '../../utils/programHeroLoader.js';
 import { captureCommunityEvent } from '../../utils/communityPosthog.js';
+import { membersOnlyText } from '../../utils/memberGate.js';
 
 function esc(s) {
     return String(s ?? '')
@@ -104,11 +105,13 @@ class ExclusiveContentHighlight extends HTMLElement {
                         ? firstText(raw?.headlineJa, raw?.headlineEn, line)
                         : firstText(raw?.headlineEn, raw?.headlineJa, line);
                 const active = i === this._activeIndex;
+                const memberOnly = raw?.memberOnly === true;
                 return `
                     <article class="ech-card ${active ? 'is-active' : ''}" data-index="${i}">
                         <div class="ech-media" style="${displayImage ? `background-image:url(${esc(displayImage)})` : ''}">
                             ${displayImage ? '' : '<span class="ech-ph">Image</span>'}
                             <div class="ech-cap">
+                                ${memberOnly ? `<span class="ech-badge">${esc(membersOnlyText('badge', loc))}</span>` : ''}
                                 <strong>${esc(title)}</strong>
                                 <span>${esc(line)}</span>
                             </div>
@@ -205,6 +208,17 @@ class ExclusiveContentHighlight extends HTMLElement {
                     opacity: 0.9;
                     line-height: 1.25;
                     text-shadow: 0 1px 10px rgba(0,0,0,0.55);
+                }
+                .ech-cap .ech-badge {
+                    align-self: flex-start;
+                    padding: 0.14rem 0.45rem;
+                    border: 1px solid rgba(255, 255, 255, 0.85);
+                    border-radius: 999px;
+                    font-size: clamp(0.56rem, 0.72vw, 0.64rem);
+                    letter-spacing: 0.12em;
+                    text-transform: uppercase;
+                    font-variation-settings: var(--fv-label);
+                    opacity: 0.92;
                 }
                 .ech-play {
                     position: absolute; bottom: 0.85rem; right: 0.85rem;

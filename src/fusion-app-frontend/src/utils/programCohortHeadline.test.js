@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
     programCohortBrandLabel,
     programCohortHeadline,
+    seasonFromProgramId,
     seasonFromProgramStartDate,
     stripArtistResidencyFromProgramTitle,
 } from './programCohortHeadline.js';
@@ -14,6 +15,16 @@ describe('seasonFromProgramStartDate', () => {
 
     it('maps early-year starts to Spring', () => {
         expect(seasonFromProgramStartDate('March 2026')).toBe('Spring');
+    });
+});
+
+describe('seasonFromProgramId', () => {
+    it('reads Fall / Spring tokens out of camel and kebab program ids', () => {
+        expect(seasonFromProgramId('fusionKagaFall2027')).toBe('Fall');
+        expect(seasonFromProgramId('fusion-kaga-spring-2028')).toBe('Spring');
+        expect(seasonFromProgramId('fusionKagaAutumn2029')).toBe('Fall');
+        expect(seasonFromProgramId('fusionKaga')).toBe('');
+        expect(seasonFromProgramId('springfieldResidency')).toBe('');
     });
 });
 
@@ -52,6 +63,16 @@ describe('programCohortHeadline', () => {
                 headlineFallback: 'Fusion Kaga - Fall 2026 Artist Residency',
             }),
         ).toBe('Fusion Kaga - Fall 2026 Cohort');
+    });
+
+    it('falls back to the program id season when run dates are TBA', () => {
+        expect(
+            programCohortHeadline({
+                programId: 'fusionKagaFall2027',
+                year: '2027',
+                startDate: 'TBA',
+            }),
+        ).toBe('Fusion Kaga - Fall 2027 Cohort');
     });
 
     it('falls back to confirmedHeadlineFallback when nothing else resolves', () => {

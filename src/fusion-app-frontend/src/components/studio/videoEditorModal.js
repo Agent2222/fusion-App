@@ -8,7 +8,7 @@ import {
     parseVideoLocales,
     stringifyVideoLocales,
 } from '../../utils/videoPageModel.js';
-import { getCommunityArtistsForStudio, getDataSource, studioReinterpretWithPrompt, studioTranslateEnToJa } from '../../utils/database.js';
+import { getCommunityArtistsForStudio, getDataSource, setVideoMemberOnlyStudio, studioReinterpretWithPrompt, studioTranslateEnToJa } from '../../utils/database.js';
 import { uploadVideoFile } from '../../utils/studioVideoUpload.js';
 import { uploadBlobToS3 } from '../../utils/studioS3Upload.js';
 import { mountVideoFrameCapture, videoFrameCaptureShellHtml } from '../../utils/videoFrameCapture.js';
@@ -107,6 +107,11 @@ export async function openVideoEditorModal(rec, opts) {
                         <span>Visible on site</span>
                     </label>
                     <label class="studio-field studio-field--inline">
+                        <input type="checkbox" id="sv-member-only" ${rec?.memberOnly ? 'checked' : ''} ${opts.canEdit ? '' : 'disabled'} />
+                        <span>Members only (off = public)</span>
+                    </label>
+                    <p class="studio-muted studio-video-featured-hint">Members only hides the full video (and the card behind a join prompt) from visitors without an active membership. Leave it off to keep the video public — that is the default for every existing video.</p>
+                    <label class="studio-field studio-field--inline">
                         <input type="checkbox" id="sv-featured" ${isFeatured ? 'checked' : ''} ${opts.canEdit ? '' : 'disabled'} />
                         <span>Pin as featured (always shown on Community &amp; /videos)</span>
                     </label>
@@ -114,7 +119,7 @@ export async function openVideoEditorModal(rec, opts) {
                         <input type="checkbox" id="sv-hero" ${isHero ? 'checked' : ''} ${!opts.canEdit ? 'disabled' : ''} />
                         <span>Set as landing hero</span>
                     </label>
-                    <p class="studio-muted studio-video-featured-hint">Featured row shows pinned videos plus the most recently added (up to six). Hero is the large player on /community and /videos.</p>
+                    <p class="studio-muted studio-video-featured-hint">Featured row shows pinned videos plus the most recently added (up to six). Hero is the large player on /videos.</p>
                     <label class="studio-field"><span>Published (ISO)</span><input class="studio-input" id="sv-published" value="${esc(draft.publishedAt)}" /></label>
                     <label class="studio-field"><span>Sort order</span><input class="studio-input" id="sv-sort" type="number" value="${esc(draft.sortOrder)}" /></label>
                     <label class="studio-field"><span>Slug</span><input class="studio-input" id="sv-slug" value="${esc(draft.slug)}" /></label>
@@ -513,9 +518,21 @@ export async function openVideoEditorModal(rec, opts) {
         if (!opts.canEdit) return;
         try {
             const next = collect();
+            const wantMemberOnly = Boolean(root.querySelector('#sv-member-only')?.checked);
             await opts.onSave(next);
+            try {
+                await setVideoMemberOnlyStudio(String(next.id), wantMemberOnly);
+            } catch (memberErr) {
+                showMsg(
+                    `Video saved, but the “Members only” flag failed: ${memberErr instanceof Error ? memberErr.message : String(memberErr)}`,
+                    'warn',
+                );
+            }
             await syncFeaturedFromModal(String(next.id));
-            captureStudioVideoEvent('studio_video_saved', { video_id: next.id });
+            captureStudioVideoEvent('studio_video_saved', {
+                video_id: next.id,
+                member_only: wantMemberOnly,
+            });
             close();
             teardownFrame();
         } catch (err) {

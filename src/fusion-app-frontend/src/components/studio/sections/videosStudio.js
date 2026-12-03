@@ -45,6 +45,7 @@ function featuredCardHtml(rec, selected, meta = {}) {
     const img = String(rec.posterUrl || rec.imageUrl || '');
     const media = videoMediaStatus(rec);
     const readOnly = meta.readOnly === true;
+    const memberOnly = rec.memberOnly === true;
     const heroBtn =
         !readOnly && meta.canEdit && selected
             ? `<button type="button" class="studio-videos-featured-card__hero${meta.isHero ? ' is-hero' : ''}" data-hero-set="${esc(rec.id)}" aria-label="${meta.isHero ? 'Clear landing hero' : 'Set as landing hero'}">${meta.isHero ? '★ Hero' : 'Set hero'}</button>`
@@ -60,6 +61,7 @@ function featuredCardHtml(rec, selected, meta = {}) {
             <span>${esc(line)}</span>
             <div class="studio-videos-featured-card__pills">
                 ${meta.isHero ? '<span class="studio-pill">Hero</span>' : ''}
+                ${memberOnly ? '<span class="studio-pill">Members only</span>' : ''}
                 ${media.hasPreview ? '<span class="studio-pill">Preview ✓</span>' : '<span class="studio-pill studio-pill--muted">Draft</span>'}
             </div>
             ${heroBtn}
@@ -71,7 +73,7 @@ function featuredCardHtml(rec, selected, meta = {}) {
  * @param {HTMLElement} mainEl
  */
 export async function initVideosSection(mainEl) {
-    const perm = studioFeatureAccess('community');
+    const perm = studioFeatureAccess('videos');
     if (!perm.visible) {
         mainEl.innerHTML = '<p class="studio-muted">You do not have access to Videos.</p>';
         return;
@@ -82,14 +84,14 @@ export async function initVideosSection(mainEl) {
         <div class="studio-section-stack studio-videos-page">
             <div class="studio-section-head">
                 <h2>Videos</h2>
-                <p class="studio-muted">Manage the /videos library and Community featured row.</p>
+                <p class="studio-muted">Manage the /videos library and its featured row.</p>
                 ${canEdit ? '<button type="button" class="studio-btn-primary" id="studio-videos-add">Add video</button>' : ''}
             </div>
             <section class="studio-videos-featured-section">
                 <div class="studio-videos-featured-head">
                     <div>
                         <h3 class="studio-subheading">Featured</h3>
-                        <p class="studio-muted">What appears on /community and the /videos recent row: pinned videos (checked in each video&apos;s editor) plus the most recently added until six slots are filled. Set a hero in the video editor.</p>
+                        <p class="studio-muted">What appears on /videos: pinned videos (checked in each video&apos;s editor) plus the most recently added until six slots are filled. Set a hero in the video editor.</p>
                     </div>
                 </div>
                 <div class="studio-videos-featured-grid" id="studio-videos-featured-grid"></div>
@@ -160,11 +162,16 @@ export async function initVideosSection(mainEl) {
         const pinnedSet = new Set(featuredCfg.featuredVideoIds.map(String));
         const heroId = featuredCfg.heroVideoId ? String(featuredCfg.heroVideoId) : '';
         const cards = featured.map((rec) =>
-            featuredCardHtml(rec, true, {
-                isHero: String(rec.id) === heroId,
-                canEdit: false,
-                readOnly: true,
-            }),
+            featuredCardHtml(
+                /** `resolveFeaturedVideos` re-normalizes records, so re-attach the lock flag. */
+                { ...rec, memberOnly: allVideos.find((v) => String(v.id) === String(rec.id))?.memberOnly === true },
+                true,
+                {
+                    isHero: String(rec.id) === heroId,
+                    canEdit: false,
+                    readOnly: true,
+                },
+            ),
         );
         featuredGrid.innerHTML = cards.length
             ? cards.join('')
@@ -206,6 +213,7 @@ export async function initVideosSection(mainEl) {
                     const pinned = pinnedSet.has(id);
                     const inFeatured = featuredSet.has(id);
                     const isHero = String(featuredCfg.heroVideoId) === id;
+                    const memberOnly = rec.memberOnly === true;
                     let featuredLabel = '—';
                     if (inFeatured) {
                         featuredLabel = pinned ? 'Pinned' : 'Recent';
@@ -213,7 +221,7 @@ export async function initVideosSection(mainEl) {
                     }
                     return `<tr class="studio-videos-row" data-video-id="${esc(rec.id)}" tabindex="0" role="button">
                         <td>${img ? `<img src="${esc(img)}" alt="" width="48" height="27" style="object-fit:cover" />` : '—'}</td>
-                        <td>${esc(title)}</td>
+                        <td>${esc(title)}${memberOnly ? ' <span class="studio-pill">Members only</span>' : ''}</td>
                         <td>${esc(formatDate(rec.publishedAt))}</td>
                         <td>${rec.visible !== false ? 'Yes' : 'No'}</td>
                         <td>${media.hasPreview ? 'Preview' : '—'}${media.hasFull ? ' · Full' : ''}${media.hasPoster ? ' · Poster' : ''}</td>

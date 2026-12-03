@@ -145,13 +145,6 @@ const routes = {
         contentGenerator: 'generateJournalContent',
         isFullPage: false,
     },
-    '/community': {
-        loader: () => import('./components/community.js'),
-        title: 'Community | Curated Art Network | Fusion',
-        description:
-            'Community inside Fusion’s curated art network — artists, galleries, curators, and collectors connected through programs rooted in Japan.',
-        contentGenerator: 'generateCommunityContent'
-    },
     '/videos': {
         loader: () => import('./components/videos.js'),
         title: 'Videos | Fusion',
@@ -349,9 +342,7 @@ class Router {
             path === '/gallery-access' ? 'dark' : 'light'
         );
         /* Header layout / route guards used by shared header subcomponents. */
-        if (path === '/community' || path.startsWith('/community/')) {
-            document.documentElement.setAttribute('data-fusion-page', 'community');
-        } else if (path === '/profile' || path.startsWith('/profile/')) {
+        if (path === '/profile' || path.startsWith('/profile/')) {
             document.documentElement.setAttribute('data-fusion-page', 'profile');
         } else if (path === '/join-network') {
             document.documentElement.setAttribute('data-fusion-page', 'join-network');
@@ -482,6 +473,21 @@ class Router {
                 '/programs' + window.location.search + window.location.hash,
             );
             path = '/programs';
+        }
+
+        // `/community` page retired — its video library lives on `/videos` (keeps old links working).
+        if (path === '/community' || path.startsWith('/community/')) {
+            applyDocumentSeo({
+                title: 'Videos | Fusion',
+                description: 'Studio visits, conversations, and member-only full videos from Fusion artists.',
+                path: '/videos',
+            });
+            window.history.replaceState(
+                {},
+                '',
+                '/videos' + window.location.search + window.location.hash,
+            );
+            path = '/videos';
         }
 
         const route = matchContentRoute(path) || this.routes['/404'];

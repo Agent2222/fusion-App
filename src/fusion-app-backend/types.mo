@@ -643,6 +643,13 @@ module {
         updatedAt : Text;
     };
 
+    /// Content ids that require an active membership ("Members only").
+    /// Absent id = public (default) — legacy records need no migration.
+    public type MemberOnlyContentIndex = {
+        videoIds : [Text];
+        journalIds : [Text];
+    };
+
     public type ApplicantStatus = {
         #pending;
         #reviewing;

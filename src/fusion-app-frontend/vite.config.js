@@ -91,11 +91,15 @@ export default defineConfig(({ mode }) => {
     /** Only when set in `.env` — do not default to 127.0.0.1 here (would break `config.js` hostname matching on `*.localhost:4943`). */
     const replicaMerged = (env.VITE_IC_REPLICA_ORIGIN || '').replace(/\/$/, '');
     const replicaProxyTarget = replicaMerged || 'http://127.0.0.1:4943';
+    /** Escape hatch when the default `node_modules/.vite` cache is not writable (e.g. created by a root-owned install). */
+    const cacheDirOverride = (process.env.VITE_CACHE_DIR || '').trim();
 
     return {
-        ...(process.env.PLAYWRIGHT_RADAR
-            ? { cacheDir: '/tmp/fusion-vite-radar-cache' }
-            : {}),
+        ...(cacheDirOverride
+            ? { cacheDir: cacheDirOverride }
+            : process.env.PLAYWRIGHT_RADAR
+              ? { cacheDir: '/tmp/fusion-vite-radar-cache' }
+              : {}),
         build: {
             emptyOutDir: true,
         },

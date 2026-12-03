@@ -2,6 +2,7 @@ import { navigate } from '../../router.js';
 import { firstNonEmptyString, mergeLocaleDeep } from '../../utils/localeFallback.js';
 import { escapeHtml } from '../../utils/textPreview.js';
 import { withSeoImageAlt } from '../../utils/mediaAltSeo.js';
+import { formatProgramRunDateRangeLine } from '../../utils/programSidebarRunDates.js';
 
 // Placeholder — structure, content, and styles TBD
 class ComingUpComponent extends HTMLElement {
@@ -96,7 +97,7 @@ class ComingUpComponent extends HTMLElement {
                 <div class="program-card-content">
                     <div class="program-card-title">${location}</div>
                     <div class="programDates">
-                        <div class="program-card-description">${startDate} - ${endDate}</div>
+                        <div class="program-card-description">${formatProgramRunDateRangeLine(startDate, endDate)}</div>
                         <div class="program-card-year">${year}</div>
                     </div>
                 </div>

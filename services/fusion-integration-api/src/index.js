@@ -35,6 +35,7 @@ import {
     resolveScheduleAnnounceDestination,
 } from './line/flexSchedule.js';
 import { getIntegrationActor, pushSubscriptionToCanister } from './canisterActor.js';
+import { createPrivateVideoPublicResolver } from './privateVideoAccess.js';
 import { isScheduledTaskDue } from './scheduledTasks/schedule.js';
 import { processDueScheduledTasks, processOneScheduledTask } from './scheduledTasks/tick.js';
 import {
@@ -512,6 +513,20 @@ async function hasPrivateMediaAccessForPrincipal(principalText) {
     return hasActiveStripeMembershipForPrincipal(principalText);
 }
 
+/**
+ * Private-video playback gate: signed URLs are issued for members, and for any video that is not
+ * flagged “Members only” (answered by the backend, cached briefly).
+ */
+const privateVideoPublicResolver = createPrivateVideoPublicResolver({ getActor: getIntegrationActor });
+
+/**
+ * @param {string} key
+ * @returns {Promise<boolean>}
+ */
+function isPrivateVideoPublic(key) {
+    return privateVideoPublicResolver.resolve(key);
+}
+
 app.get('/health', (_req, res) => {
     const storageHealth = getStorageHealth();
     const activeStorage = getActiveStorage();
@@ -525,6 +540,7 @@ app.get('/health', (_req, res) => {
         stripePrice: process.env.STRIPE_PRICE_ID ? 'configured' : 'missing',
         stripeAnnualPrice: process.env.STRIPE_ANNUAL_PRICE_ID ? 'configured' : 'missing',
         fusionCanister: integrationIdentityConfigured ? 'configured' : 'missing',
+        privateVideoPublicQuery: privateVideoPublicResolver.getState(),
         line: lineConfigured ? 'configured' : 'missing',
         resend: resendApiKey ? 'configured' : 'missing',
         storageBackend: storageHealth.storageBackend,
@@ -3151,7 +3167,8 @@ app.post('/storage/private-video/sign-playback', requireApiKey, async (req, res)
             return res.status(400).json({ error: 'Invalid private video key' });
         }
         const principal = String(req.body?.principal ?? '').trim();
-        const allowed = await hasPrivateMediaAccessForPrincipal(principal);
+        const publicKey = await isPrivateVideoPublic(key);
+        const allowed = publicKey || (principal ? await hasPrivateMediaAccessForPrincipal(principal) : false);
         if (!allowed) {
             return res.status(403).json({ error: 'Membership required' });
         }
@@ -3163,6 +3180,7 @@ app.post('/storage/private-video/sign-playback', requireApiKey, async (req, res)
         return res.json({
             url,
             expiresAt: new Date(Date.now() + privateVideoSignedUrlTtlSec * 1000).toISOString(),
+            publicAccess: publicKey,
         });
     } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);

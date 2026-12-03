@@ -68,16 +68,6 @@ export const config = {
       comingSoonCopy: 'New entries and archives are currently being compiled.',
     },
   
-    community: {
-      status: {
-        public: true,
-        dev: true,
-      },
-      message: 'This is not for every artist.<br><br>It is for those willing to work<br>within unfamiliar environments,<br>alongside others,<br>in close proximity to place and process.',
-      comingSoonMessage: 'Forming',
-      comingSoonCopy: 'The network is actively taking shape.',
-    },
-
     videos: {
       status: {
         public: true,

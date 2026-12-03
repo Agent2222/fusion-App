@@ -46,7 +46,7 @@ export const PUBLIC_LINK_PRESETS = Object.freeze([
     { label: 'Programs', href: '/programs' },
     { label: 'Join Network', href: '/join-network' },
     { label: 'Gallery Access', href: '/gallery-access' },
-    { label: 'Community', href: '/community' },
+    { label: 'Videos', href: '/videos' },
 ]);
 
 /**

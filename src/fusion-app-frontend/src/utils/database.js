@@ -75,6 +75,14 @@ import {
     replaceArtistAudioEntry,
     setArtistAudioHighlight,
 } from './artistAudioCollection.js';
+import {
+    buildRepeatProgramDrawConfig,
+    buildRepeatProgramLocales,
+    buildRepeatProgramRecord,
+    normalizeProgramRecordForRepeat,
+    programYearFromLocalesRoot,
+    validateProgramRepeat,
+} from './studioProgramRepeat.js';
 
 export { hasUsableWorldLlmSourceInput };
 
@@ -6429,9 +6437,11 @@ export async function adminSetJournalLayoutStudio(rows) {
 }
 
 const LS_SOUND_ENV = 'fusion-sound-environment';
-const LS_COMMUNITY_PAGE = 'fusion-community-page-json';
 const LS_COMMUNITY_VIDEOS = 'fusion-community-videos';
 const LS_COMMUNITY_FEATURED = 'fusion-community-featured-videos';
+/** Test-mode stand-ins for the canister `MemberOnlyContentIndex`. */
+const LS_MEMBER_ONLY_VIDEOS = 'fusion-member-only-video-ids';
+const LS_MEMBER_ONLY_JOURNALS = 'fusion-member-only-journal-ids';
 
 /** @returns {Record<string, unknown>} */
 function defaultSoundEnvironmentJs() {
@@ -6547,89 +6557,98 @@ export async function adminSetSoundEnvironmentStudio(config) {
     });
 }
 
-/** @typedef {ReturnType<typeof import('./communityPageDefaults.js').defaultCommunityPage>} CommunityPageShape */
+// ===== Members-only content index (per-item lock; absent id = public) =====
 
-/** @returns {Promise<Record<string, unknown>>} */
-export async function getCommunityPagePublic() {
-    const { normalizeCommunityPage } = await import('./communityPageDefaults.js');
-    if (shouldUseCommunityTestData()) {
-        const raw = readStudioLs(LS_COMMUNITY_PAGE);
-        if (raw != null && typeof raw === 'object' && !Array.isArray(raw)) {
-            return normalizeCommunityPage(raw);
-        }
-        return normalizeCommunityPage({});
-    }
-    try {
-        const actor = await getFusionBackendActor();
-        if (!actor || typeof actor.getCommunityPagePublic !== 'function') {
-            const { normalizeCommunityPage: norm } = await import('./communityPageDefaults.js');
-            return norm({});
-        }
-        const t = await actor.getCommunityPagePublic();
-        const text = typeof t === 'string' ? t : String(t ?? '');
-        if (!text.trim()) {
-            const { normalizeCommunityPage: norm } = await import('./communityPageDefaults.js');
-            return norm({});
-        }
-        try {
-            const j = JSON.parse(text);
-            return normalizeCommunityPage(j);
-        } catch {
-            const { normalizeCommunityPage: norm } = await import('./communityPageDefaults.js');
-            return norm({});
-        }
-    } catch {
-        const { normalizeCommunityPage: norm } = await import('./communityPageDefaults.js');
-        return norm({});
-    }
-}
-
-/** @returns {Promise<Record<string, unknown>>} */
-export async function adminGetCommunityPageStudio() {
-    const { normalizeCommunityPage } = await import('./communityPageDefaults.js');
-    if (shouldUseCommunityTestData()) {
-        return getCommunityPagePublic();
-    }
-    let adminReadError = null;
-    try {
-        const actor = await getStudioAuthenticatedActor();
-        if (actor && typeof actor.adminGetCommunityPage === 'function') {
-            const t = await actor.adminGetCommunityPage();
-            const text = typeof t === 'string' ? t : String(t ?? '');
-            if (text.trim()) {
-                try {
-                    return normalizeCommunityPage(JSON.parse(text));
-                } catch {
-                    return normalizeCommunityPage({});
-                }
-            }
-        }
-    } catch (e) {
-        adminReadError = e;
-    }
-    if (adminReadError) {
-        throw adminReadError;
-    }
-    return getCommunityPagePublic();
+/**
+ * @param {string} key
+ * @returns {string[]}
+ */
+function readMemberOnlyTestIds(key) {
+    const cur = readStudioLs(key);
+    return Array.isArray(cur) ? cur.map((id) => String(id ?? '').trim()).filter(Boolean) : [];
 }
 
 /**
- * @param {Record<string, unknown>} bundle
+ * @param {string} key
+ * @param {string[]} ids
  */
-export async function adminSetCommunityPageStudio(bundle) {
-    const { normalizeCommunityPage } = await import('./communityPageDefaults.js');
-    const normalized = normalizeCommunityPage(bundle && typeof bundle === 'object' ? bundle : {});
-    const text = JSON.stringify(normalized);
-    if (shouldUseCommunityTestData()) {
-        writeStudioLs(LS_COMMUNITY_PAGE, normalized);
-        return { mode: 'test', bytes: text.length };
+function writeMemberOnlyTestIds(key, ids) {
+    writeStudioLs(key, ids);
+}
+
+/**
+ * Which videos / journal entries currently require membership.
+ * Missing / unavailable index = everything public (`MemberOnlyContentIndex` default).
+ *
+ * @returns {Promise<{ videoIds: string[], journalIds: string[] }>}
+ */
+export async function getMemberOnlyContentIndex() {
+    const { normalizeMemberOnlyIndex } = await import('./memberGate.js');
+    if (getDataSource() === 'test') {
+        return normalizeMemberOnlyIndex({
+            videoIds: readMemberOnlyTestIds(LS_MEMBER_ONLY_VIDEOS),
+            journalIds: readMemberOnlyTestIds(LS_MEMBER_ONLY_JOURNALS),
+        });
+    }
+    try {
+        const actor = await getFusionBackendActor();
+        if (!actor || typeof actor.getMemberOnlyContentIndex !== 'function') {
+            return normalizeMemberOnlyIndex({});
+        }
+        return normalizeMemberOnlyIndex(await actor.getMemberOnlyContentIndex());
+    } catch {
+        return normalizeMemberOnlyIndex({});
+    }
+}
+
+/**
+ * Studio: lock/unlock one video (`memberOnly = false` restores public, the default).
+ *
+ * @param {string} videoId
+ * @param {boolean} memberOnly
+ * @returns {Promise<boolean>}
+ */
+export async function setVideoMemberOnlyStudio(videoId, memberOnly) {
+    const id = String(videoId ?? '').trim();
+    if (!id) throw new Error('Video id required');
+    const flag = Boolean(memberOnly);
+    if (getDataSource() === 'test') {
+        const ids = readMemberOnlyTestIds(LS_MEMBER_ONLY_VIDEOS).filter((x) => x !== id);
+        if (flag) ids.push(id);
+        writeMemberOnlyTestIds(LS_MEMBER_ONLY_VIDEOS, ids);
+        return flag;
     }
     const actor = await getStudioAuthenticatedActor();
-    if (!actor || typeof actor.adminSetCommunityPage !== 'function') {
-        throw new Error('adminSetCommunityPage unavailable — run dfx generate fusion-app-backend from the project root.');
+    if (!actor || typeof actor.adminSetVideoMemberOnly !== 'function') {
+        throw new Error('adminSetVideoMemberOnly unavailable — run dfx generate fusion-app-backend from the project root.');
     }
-    await actor.adminSetCommunityPage(text);
-    return { mode: 'live', bytes: text.length };
+    await actor.adminSetVideoMemberOnly(id, flag);
+    return flag;
+}
+
+/**
+ * Studio: lock/unlock one journal entry (`memberOnly = false` restores public, the default).
+ *
+ * @param {string} entryId
+ * @param {boolean} memberOnly
+ * @returns {Promise<boolean>}
+ */
+export async function setJournalMemberOnlyStudio(entryId, memberOnly) {
+    const id = String(entryId ?? '').trim();
+    if (!id) throw new Error('Journal entry id required');
+    const flag = Boolean(memberOnly);
+    if (getDataSource() === 'test') {
+        const ids = readMemberOnlyTestIds(LS_MEMBER_ONLY_JOURNALS).filter((x) => x !== id);
+        if (flag) ids.push(id);
+        writeMemberOnlyTestIds(LS_MEMBER_ONLY_JOURNALS, ids);
+        return flag;
+    }
+    const actor = await getStudioAuthenticatedActor();
+    if (!actor || typeof actor.adminSetJournalMemberOnly !== 'function') {
+        throw new Error('adminSetJournalMemberOnly unavailable — run dfx generate fusion-app-backend from the project root.');
+    }
+    await actor.adminSetJournalMemberOnly(id, flag);
+    return flag;
 }
 
 // ===== Community videos (`/videos` library) =====
@@ -6747,8 +6766,13 @@ export async function getCommunityFeaturedVideosPublic() {
 /** @returns {Promise<object[]>} */
 export async function listCommunityVideosStudio() {
     const { normalizeCommunityVideoRecord } = await import('./videoPageModel.js');
+    const memberOnlyIndex = await getMemberOnlyContentIndex();
+    const lockedIds = new Set(memberOnlyIndex.videoIds);
+    const withFlag = (r) => ({ ...r, memberOnly: lockedIds.has(String(r.id)) });
     if (shouldUseCommunityTestData()) {
-        return (await readCommunityVideosTestStore()).map((r) => normalizeCommunityVideoRecord(r));
+        return (await readCommunityVideosTestStore())
+            .map((r) => normalizeCommunityVideoRecord(r))
+            .map(withFlag);
     }
     const actor = await getStudioAuthenticatedActor();
     if (!actor || typeof actor.listCommunityVideos !== 'function') {
@@ -6758,7 +6782,8 @@ export async function listCommunityVideosStudio() {
     return (Array.isArray(rows) ? rows : [])
         .map(mapCommunityVideoFromActor)
         .filter(Boolean)
-        .map((r) => normalizeCommunityVideoRecord(r));
+        .map((r) => normalizeCommunityVideoRecord(r))
+        .map(withFlag);
 }
 
 /**
@@ -6768,15 +6793,17 @@ export async function getCommunityVideoStudio(videoId) {
     const id = String(videoId ?? '').trim();
     if (!id) return null;
     const { normalizeCommunityVideoRecord } = await import('./videoPageModel.js');
+    const memberOnlyIndex = await getMemberOnlyContentIndex();
+    const memberOnly = memberOnlyIndex.videoIds.includes(id);
     if (shouldUseCommunityTestData()) {
         const row = (await readCommunityVideosTestStore()).find((v) => String(v?.id) === id);
-        return row ? normalizeCommunityVideoRecord(row) : null;
+        return row ? { ...normalizeCommunityVideoRecord(row), memberOnly } : null;
     }
     const actor = await getStudioAuthenticatedActor();
     if (!actor || typeof actor.getCommunityVideo !== 'function') return null;
     const opt = await actor.getCommunityVideo(id);
     const row = Array.isArray(opt) && opt.length ? opt[0] : opt && typeof opt === 'object' ? opt : null;
-    return row ? normalizeCommunityVideoRecord(mapCommunityVideoFromActor(row)) : null;
+    return row ? { ...normalizeCommunityVideoRecord(mapCommunityVideoFromActor(row)), memberOnly } : null;
 }
 
 /**
@@ -6868,49 +6895,31 @@ export async function setCommunityFeaturedVideosStudio(cfg) {
     });
 }
 
-/** Import legacy exclusive[] when library empty. */
-export async function migrateLegacyCommunityVideosIfEmpty() {
-    const existing = await listCommunityVideosStudio().catch(() => []);
-    if (existing.length) return { migrated: 0, skipped: true };
-    const page = await getCommunityPagePublic();
-    const exclusive = Array.isArray(page?.exclusive) ? page.exclusive : [];
-    const { legacyExclusiveItemToVideoRecord } = await import('./videoPageModel.js');
-    const featuredIds = [];
-    let heroId = null;
-    for (let i = 0; i < exclusive.length; i++) {
-        const item = exclusive[i];
-        if (!item || typeof item !== 'object' || item.visible === false) continue;
-        const rec = legacyExclusiveItemToVideoRecord(item, i);
-        await upsertCommunityVideoStudio(rec);
-        featuredIds.push(String(rec.id));
-        if (item.isHero === true) heroId = String(rec.id);
-    }
-    if (featuredIds.length) {
-        await setCommunityFeaturedVideosStudio({
-            featuredVideoIds: featuredIds.slice(0, 6),
-            heroVideoId: heroId || featuredIds[0] || null,
-        });
-    }
-    return { migrated: featuredIds.length, skipped: false };
-}
-
 /** @returns {Promise<{ allVideos: object[], featuredItems: object[], catalogItems: object[], heroItem: Record<string, unknown>, heroIndex: number, featuredRecords: object[], featuredVideoIds: string[] }>} */
 export async function getCommunityLandingVideosBundle() {
-    const { partitionVideosForPage } = await import('./videoPageModel.js');
-    await migrateLegacyCommunityVideosIfEmpty().catch(() => {});
-    const [allVideos, featuredCfg] = await Promise.all([
+    const { partitionVideosForPage, featureItemVideoId } = await import('./videoPageModel.js');
+    const [allVideos, featuredCfg, memberOnlyIndex] = await Promise.all([
         listCommunityVideosPublic({ limit: 500, offset: 0, visibleOnly: false }),
         getCommunityFeaturedVideosPublic(),
+        getMemberOnlyContentIndex(),
     ]);
-    const visibleVideos = allVideos.filter((v) => v.visible !== false);
+    const lockedIds = new Set(memberOnlyIndex.videoIds);
+    const visibleVideos = allVideos
+        .filter((v) => v.visible !== false)
+        .map((v) => ({ ...v, memberOnly: lockedIds.has(String(v.id)) }));
     const partition = partitionVideosForPage(visibleVideos, featuredCfg);
+    /** `memberOnly` survives `featureItemWithoutFlags` and drives the public badge/lock. */
+    const markItem = (item) => {
+        const id = featureItemVideoId(item);
+        return { ...item, memberOnly: Boolean(id) && lockedIds.has(id) };
+    };
     return {
         allVideos: visibleVideos,
         featuredRecords: partition.featuredRecords,
-        featuredItems: partition.recentItems,
-        catalogItems: partition.catalogItems,
+        featuredItems: partition.recentItems.map(markItem),
+        catalogItems: partition.catalogItems.map(markItem),
         featuredVideoIds: partition.featuredIds,
-        heroItem: partition.heroItem,
+        heroItem: markItem(partition.heroItem),
         heroIndex: partition.heroIndex,
     };
 }
@@ -8514,6 +8523,154 @@ export async function upsertProgramDrawConfigStudio(cfg) {
     }
     await actor.upsertProgramDrawConfig(row);
     return row;
+}
+
+/**
+ * Studio → Programs → **Repeat Program** — create a new cycle from an existing program.
+ *
+ * Copies the source's editorial content (locale copy, timeline blocks, application copy,
+ * finance partner defaults) into a new `ProgramRecord` with:
+ * - a new id + public route + numeric year (`upsertProgram` and route lookup both key off these,
+ *   so the source program is never overwritten),
+ * - `startDate` / `endDate` / every key date / the application deadline set to `TBA`,
+ * - an empty confirmed-artist cohort and refilled `availableSlots`,
+ * - a fresh Program Draw config (entries are keyed by program id, so none carry over).
+ *
+ * Applicants, payments/ledger/plans, team, comms, travel, schedule, awards and draw entries are
+ * all keyed by program id and are therefore untouched for both programs.
+ *
+ * Writes are ordered program → draw config because the backend rejects a draw config for an
+ * unknown program id. A draw failure is reported as a warning, not a rollback.
+ *
+ * @param {{
+ *   sourceId: string,
+ *   newId: string,
+ *   newRouteLink: string,
+ *   year: string | number,
+ *   season?: string,
+ *   studioStatus?: string,
+ *   visibility?: string,
+ *   featuredOrder?: number | null,
+ *   replaceYearInCopy?: boolean,
+ *   createDraw?: boolean,
+ *   drawActive?: boolean,
+ *   drawTotalSlots?: number | null,
+ *   setCurrentSeason?: boolean,
+ * }} opts
+ * @returns {Promise<{
+ *   id: string,
+ *   routeLink: string,
+ *   featuredOrder: number,
+ *   replacedYearCount: number,
+ *   keyDateCount: number,
+ *   clearedConfirmedArtists: number,
+ *   draw: { active: boolean, totalSlots: number } | null,
+ *   currentSeasonSet: boolean,
+ *   warnings: string[],
+ * }>}
+ */
+export async function repeatProgramStudio(opts) {
+    const sourceId = String(opts?.sourceId ?? '').trim();
+    const newId = String(opts?.newId ?? '').trim();
+    const newRouteLink = String(opts?.newRouteLink ?? '').trim();
+    const year = String(opts?.year ?? '').trim();
+    const studioStatus = String(opts?.studioStatus ?? 'open').trim() || 'open';
+    const visibility = String(opts?.visibility ?? 'private').trim() || 'private';
+    if (!sourceId) throw new Error('Source program is required.');
+
+    const [sourceRow, existingPrograms, sourceDraw] = await Promise.all([
+        getProgramRecordForStudio(sourceId),
+        getPrograms(),
+        getProgramDrawConfigStudio(sourceId),
+    ]);
+    const source = normalizeProgramRecordForRepeat(sourceRow);
+    if (!source) throw new Error(`Program "${sourceId}" was not found.`);
+
+    // If the list read failed (live errors are swallowed to `[]`), still guard the source identity.
+    const existingForValidation =
+        Array.isArray(existingPrograms) && existingPrograms.length > 0
+            ? existingPrograms
+            : [source];
+
+    const validation = validateProgramRepeat({
+        existingPrograms: existingForValidation,
+        sourceId,
+        newId,
+        newRouteLink,
+        year,
+    });
+    if (!validation.ok) throw new Error(validation.errors.join(' '));
+    const warnings = [...validation.warnings];
+
+    const sourceYear = programYearFromLocalesRoot(source.localesJson);
+    const built = buildRepeatProgramLocales({
+        localesJson: source.localesJson,
+        oldId: source.id,
+        newId,
+        newRouteLink,
+        oldYear: sourceYear,
+        newYear: year,
+        studioStatus,
+        replaceYearInCopy: opts?.replaceYearInCopy !== false,
+    });
+
+    const record = buildRepeatProgramRecord({
+        source,
+        newId,
+        newRouteLink,
+        studioStatus,
+        visibility,
+        featuredOrder: opts?.featuredOrder ?? null,
+        localesJson: built.localesJson,
+    });
+
+    await upsertProgramStudio(record);
+
+    /** @type {{ active: boolean, totalSlots: number } | null} */
+    let draw = null;
+    if (opts?.createDraw !== false) {
+        const cfg = buildRepeatProgramDrawConfig({
+            sourceDraw,
+            active: opts?.drawActive === true,
+            totalSlots: opts?.drawTotalSlots,
+        });
+        try {
+            await upsertProgramDrawConfigStudio({
+                programId: newId,
+                active: cfg.active,
+                totalSlots: cfg.totalSlots,
+            });
+            draw = cfg;
+        } catch (e) {
+            const msg = e instanceof Error ? e.message : String(e);
+            warnings.push(
+                `Program created, but draw settings failed: ${msg} — set them from Manage → Draw.`,
+            );
+        }
+    }
+
+    let currentSeasonSet = false;
+    if (opts?.setCurrentSeason === true) {
+        try {
+            await setCurrentProgramSeason(newId);
+            currentSeasonSet = true;
+        } catch (e) {
+            const msg = e instanceof Error ? e.message : String(e);
+            warnings.push(`Program created, but current season was not updated: ${msg}`);
+        }
+    }
+
+    return {
+        id: record.id,
+        routeLink: record.routeLink,
+        featuredOrder: record.featuredOrder,
+        replacedYearCount: built.replacedYearCount,
+        keyDateCount: built.keyDateCount,
+        clearedConfirmedArtists: built.clearedConfirmedArtists,
+        draw,
+        currentSeasonSet,
+        warnings,
+    };
 }
 
 /**

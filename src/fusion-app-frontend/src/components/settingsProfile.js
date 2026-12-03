@@ -24,7 +24,6 @@ import {
   memberTranslateEnToJa,
   memberReinterpretWithPrompt,
   artistRowFromMyArtistRecord,
-  hasUsableWorldLlmSourceInput,
   normalizeProgramVisibility,
   unwrapOpt,
   getMyProgramPayments,
@@ -91,9 +90,22 @@ import {
   normalizeWorldSourceByField,
   worldFieldHasContent,
 } from "../utils/worldPublicPick.js";
-import { buildTrimmedSourceJsonForLlm } from "../utils/studioArtistWorldLlm.js";
-import { suggestWorldSectionValue } from "../utils/memberWorldSectionSuggest.js";
-import { applyStorySaveToLocales } from "../utils/memberStorySave.js";
+import {
+  suggestWorldSectionValue,
+  buildStorySectionContext,
+  WORLD_SECTION_NEEDS_ARTIST_WORDS,
+} from "../utils/memberWorldSectionSuggest.js";
+import {
+  applyStorySaveToLocales,
+  setWorldNewFieldForLocale,
+  stripStorySuggestErrorBlock,
+  stripStorySuggestErrorCopy,
+} from "../utils/memberStorySave.js";
+import {
+  formatStorySuggestError,
+  isStorySuggestErrorCopy,
+  storySuggestErrorDetail,
+} from "../utils/memberStorySuggestError.js";
 import { getAuthSnapshot } from "../utils/icAuth.js";
 import { DEV_MODE } from "../config.js";
 import { uploadBlobToS3 } from "../utils/studioS3Upload.js";
@@ -820,24 +832,36 @@ function mpdWorldBlockFromLocales(locales, active, which) {
 /**
  * Read the Story & World form. The artist's own column keeps the historical
  * `mpd_w_*` ids, so this is still the canonical single-locale draft for saves.
+ * Suggestion-error sentences are dropped here too, so an old profile that captured
+ * one gets cleaned the next time the artist saves instead of being re-saved.
  * @returns {Record<string, unknown>}
  */
 function readMpdProfileDraftForSave() {
-  return readProfileDraftFromDom(getVal);
+  const draft = readProfileDraftFromDom(getVal);
+  const world =
+    draft.world && typeof draft.world === "object" && !Array.isArray(draft.world)
+      ? stripStorySuggestErrorBlock(/** @type {Record<string, unknown>} */ (draft.world))
+      : draft.world;
+  return { ...draft, world };
 }
 
 /**
  * Read the AI (`worldNew`) column. Both columns are editable in the restyled editor.
+ * Error copy is filtered out: a failed ✦ can never be saved as the AI version.
  * @returns {Record<string, unknown>}
  */
 function readMpdStoryWorldNewFromDom() {
   return {
-    practice: getVal("mpd_wn_practice"),
-    perspective: textareaToWorldArray(getVal("mpd_wn_perspective")),
-    vision: textareaToWorldArray(getVal("mpd_wn_vision")),
-    constructing: textareaToWorldArray(getVal("mpd_wn_constructing")),
-    context: textareaToWorldArray(getVal("mpd_wn_context")),
-    quote: getVal("mpd_wn_quote"),
+    practice: stripStorySuggestErrorCopy(getVal("mpd_wn_practice")),
+    perspective: stripStorySuggestErrorCopy(
+      textareaToWorldArray(getVal("mpd_wn_perspective")),
+    ),
+    vision: stripStorySuggestErrorCopy(textareaToWorldArray(getVal("mpd_wn_vision"))),
+    constructing: stripStorySuggestErrorCopy(
+      textareaToWorldArray(getVal("mpd_wn_constructing")),
+    ),
+    context: stripStorySuggestErrorCopy(textareaToWorldArray(getVal("mpd_wn_context"))),
+    quote: stripStorySuggestErrorCopy(getVal("mpd_wn_quote")),
   };
 }
 
@@ -920,23 +944,35 @@ function mpdStoryLlmRow(artistRow) {
     },
   };
 }
+/**
+ * The IC LLM can stall when the subnet is busy. Without a cap the ✦ button and the
+ * Save button stay blocked on a request that will never resolve, which reads to the
+ * artist as "nothing happened".
+ */
+const MPD_STORY_SUGGEST_TIMEOUT_MS = 90_000;
 
 /**
- * @param {unknown} err
- * @returns {string}
+ * @template T
+ * @param {Promise<T>} promise
+ * @param {number} [ms]
+ * @returns {Promise<T>}
  */
-function formatMpdStorySuggestError(err) {
-  const raw = err instanceof Error ? err.message : String(err ?? "");
-  if (/Live data source|requires Live data/i.test(raw)) {
-    return "AI suggestions need Live data. Connect the live backend to generate copy.";
-  }
-  if (
-    /empty suggestion|could not write this section|source text|not available right now/i.test(raw)
-  ) {
-    return "Couldn’t write that section yet. Add a little more detail to your bio, then try again.";
-  }
-  if (raw && raw.length < 200) return raw;
-  return "Couldn’t generate this section. Check your connection and try again.";
+function withMpdStorySuggestTimeout(promise, ms = MPD_STORY_SUGGEST_TIMEOUT_MS) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error("The AI is taking longer than usual. Try that section again in a moment."));
+    }, ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
 }
 
 /**
@@ -945,12 +981,12 @@ function formatMpdStorySuggestError(err) {
  */
 function setMpdStoryFieldsFromWorld(world, prefix = "w") {
   const p = prefix === "wn" ? "mpd_wn_" : "mpd_w_";
-  setVal(`${p}practice`, String(world.practice ?? ""));
+  setVal(`${p}practice`, worldFieldToTextarea(world.practice));
   setVal(`${p}perspective`, worldFieldToTextarea(world.perspective));
   setVal(`${p}vision`, worldFieldToTextarea(world.vision));
   setVal(`${p}constructing`, worldFieldToTextarea(world.constructing));
   setVal(`${p}context`, worldFieldToTextarea(world.context));
-  setVal(`${p}quote`, String(world.quote ?? ""));
+  setVal(`${p}quote`, worldFieldToTextarea(world.quote));
 }
 
 /**
@@ -1007,6 +1043,86 @@ function syncMpdStoryPickUi() {
   syncMpdStoryPickSummary(picks);
 }
 
+/**
+ * Inline feedback under the AI column. The dashboard status line sits in the page
+ * header, so a failed suggestion used to look like nothing happened at all.
+ * @param {string} field
+ * @param {'' | 'ok' | 'error'} kind
+ * @param {string} text
+ * @param {string} [detail] raw error, kept on the element so the real cause is one
+ *   hover (and one copy) away instead of only in the console
+ */
+function setMpdStoryAiNote(field, kind, text, detail = "") {
+  const row = document.querySelector(`[data-mpd-story-field="${field}"]`);
+  if (!(row instanceof HTMLElement)) return;
+  const note = row.querySelector("[data-mpd-story-ai-note]");
+  if (!(note instanceof HTMLElement)) return;
+  note.textContent = text;
+  if (detail) {
+    note.setAttribute("data-mpd-note-detail", detail);
+    note.setAttribute("title", detail);
+  } else {
+    note.removeAttribute("data-mpd-note-detail");
+    note.removeAttribute("title");
+  }
+  if (kind === "ok" || kind === "error") note.setAttribute("data-mpd-note-kind", kind);
+  else note.removeAttribute("data-mpd-note-kind");
+}
+
+/**
+ * Paint one generated section into the AI column and select it for publishing.
+ * Writes through `setVal` so the row note, the summary line and the dirty check all
+ * see the same value, and scrolls the column into view so the result is not missed.
+ *
+ * Only the AI column is ever written here: the artist's words stay exactly as typed.
+ * Failure text is rejected outright so it can never look like a suggestion.
+ * @param {string} field
+ * @param {string | string[]} value
+ * @returns {string} the text placed in the control
+ */
+function applyMpdStorySuggestion(field, value) {
+  const control = el(`mpd_wn_${field}`);
+  if (!control || !("value" in control)) {
+    throw new Error(
+      "Could not find the AI column for this section. Refresh the page and try again.",
+    );
+  }
+  const text = worldFieldToTextarea(value);
+  if (!text.trim()) throw new Error("The AI returned an empty suggestion.");
+  if (isStorySuggestErrorCopy(text)) {
+    throw new Error("The AI returned an error message instead of a suggestion. Press ✦ again.");
+  }
+  setVal(`mpd_wn_${field}`, text);
+  setMpdStoryPick(field, "newWorld");
+  syncMpdStoryPickUi();
+  const row = document.querySelector(`[data-mpd-story-field="${field}"]`);
+  if (row instanceof HTMLElement) {
+    row.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+  return text;
+}
+
+/**
+ * The ✦ flow writes the AI column only. If anything else (a background profile
+ * refill, or a future bug) copies that text into the artist's own column while the
+ * request is in flight, put their words back — their column is never overwritten.
+ * @param {string} field
+ * @param {string} snapshot - the artist's words captured before the request
+ * @returns {boolean} true when the column had to be restored
+ */
+function restoreMpdStoryOwnWordsIfClobbered(field, snapshot) {
+  const current = getVal(`mpd_w_${field}`);
+  const aiText = getVal(`mpd_wn_${field}`).trim();
+  if (!current.trim() || !aiText) return false;
+  if (current === snapshot) return false;
+  if (current.trim() !== aiText) return false;
+  console.warn(
+    `Story & World: ${field} AI copy leaked into the artist's own column — restoring it.`,
+  );
+  setVal(`mpd_w_${field}`, snapshot);
+  return true;
+}
+
 /** @param {Record<string, string>} [picks] */
 function syncMpdStoryPickSummary(picks) {
   const el = document.getElementById("mpd_story_pick_summary");
@@ -1024,15 +1140,38 @@ function syncMpdStoryPickSummary(picks) {
 }
 
 /**
+ * True when a stored `world` / `worldNew` block carries suggestion-error copy that
+ * has to be dropped before it is shown or saved.
+ * @param {Record<string, unknown>} block
+ * @returns {boolean}
+ */
+function storyBlockDroppedErrorCopy(block) {
+  return Object.entries(block || {}).some(([, value]) => {
+    const clean = stripStorySuggestErrorCopy(value);
+    return JSON.stringify(clean) !== JSON.stringify(value);
+  });
+}
+
+/**
  * Fill both Story columns for the active language and restore the publish choice.
  * Sections without an explicit choice default to the column that actually has copy
  * (matching what the public profile falls back to).
+ *
+ * Suggestion-error copy stored by an older build is dropped on the way in, so the
+ * artist never sees (or re-saves) our own failure text as their words.
  * @param {Record<string, unknown>} locales
  * @param {'en' | 'ja'} active
  */
 function fillMpdStoryColumns(locales, active) {
-  const world = mpdWorldBlockFromLocales(locales, active, "world");
-  const worldNew = mpdWorldBlockFromLocales(locales, active, "worldNew");
+  const storedWorld = mpdWorldBlockFromLocales(locales, active, "world");
+  const storedWorldNew = mpdWorldBlockFromLocales(locales, active, "worldNew");
+  if (storyBlockDroppedErrorCopy(storedWorld) || storyBlockDroppedErrorCopy(storedWorldNew)) {
+    console.warn(
+      "Story & World: dropped an AI suggestion error message that had been stored as profile copy.",
+    );
+  }
+  const world = stripStorySuggestErrorBlock(storedWorld);
+  const worldNew = stripStorySuggestErrorBlock(storedWorldNew);
   setMpdStoryFieldsFromWorld(world, "w");
   setMpdStoryFieldsFromWorld(worldNew, "wn");
   const explicit =
@@ -4992,42 +5131,42 @@ export function generateSettingsProfileContent() {
     {
       field: "practice",
       label: "Practice",
-      hint: "Tell us more about the work you are currently pursuing.",
-      placeholder: "Describe what you are working on...",
-      rows: 3,
+      hint: "One line under your name — what the work explores. A sentence, not a paragraph.",
+      placeholder: "What does your practice explore? One sentence...",
+      rows: 2,
     },
     {
       field: "perspective",
       label: "Perspective",
-      hint: "How you see your practice in relation to the field.",
+      hint: "One or two short paragraphs on how you see the work in relation to the field.",
       placeholder: "Share your point of view...&#10;&#10;Add another thought here...",
       rows: 3,
     },
     {
       field: "vision",
       label: "Vision",
-      hint: "Where you want the work to go — aims, horizons, and what you are building toward.",
-      placeholder: "Where do you want the work to go?",
-      rows: 3,
+      hint: "Four short lines — what you see. Each line is a phrase read at a glance, not a paragraph.",
+      placeholder: "What quietly draws you in?&#10;What stays with you over time?&#10;What is beginning to reveal itself?&#10;What shifts how you see the world?",
+      rows: 4,
     },
     {
       field: "constructing",
       label: "Constructing",
-      hint: "Materials, process, and what you are actively making right now.",
+      hint: "One or two short paragraphs: materials, process, and what you are making right now.",
       placeholder: "Materials, process, current experiments...",
       rows: 2,
     },
     {
       field: "context",
       label: "Context",
-      hint: "Place, community, or history that situates the work.",
-      placeholder: "Place, community, history, or influences...",
-      rows: 2,
+      hint: "Three lines: where you are based / what you work across / recent or upcoming shows.",
+      placeholder: "Based in Kanazawa, Japan&#10;Painting, textiles, sound&#10;Recent or upcoming exhibitions or projects",
+      rows: 3,
     },
     {
       field: "quote",
       label: "Quote",
-      hint: "A single line visitors can read at a glance.",
+      hint: "A single line visitors can remember, in your own voice.",
       placeholder: "A short line visitors can remember...",
       rows: 1,
     },
@@ -5063,7 +5202,7 @@ export function generateSettingsProfileContent() {
                                                 ${ownControl}
                                             </div>
                                             <div class="mpd-story-gutter">
-                                                <button type="button" class="mpd-story-suggest" data-mpd-suggest-field="${section.field}" data-mpd-tip="Write an AI version of ${section.label} from your bio, discipline and location. Nothing goes public until you pick the AI column." aria-label="Write an AI version of ${section.label}" aria-busy="false">
+                                                <button type="button" class="mpd-story-suggest" data-mpd-suggest-field="${section.field}" data-mpd-tip="Rewrite your own ${section.label} copy with AI. The words in your column are the source; nothing goes public until you pick the AI column." aria-label="Write an AI version of ${section.label}" aria-busy="false">
                                                     <span class="mpd-story-suggest__icon" aria-hidden="true">✦</span>
                                                     <span class="mpd-story-suggest__spinner" aria-hidden="true"></span>
                                                 </button>
@@ -5082,6 +5221,7 @@ export function generateSettingsProfileContent() {
                                                     <span class="mpd-story-col__spin" aria-hidden="true"></span>
                                                     <span>Writing suggestion…</span>
                                                 </div>
+                                                <p class="mpd-story-col__note" data-mpd-story-ai-note role="status" aria-live="polite"></p>
                                             </div>
                                         </div>
                                         <p class="mpd-story-row__note" data-mpd-story-pick-note role="status" aria-live="polite"></p>
@@ -5530,7 +5670,7 @@ export function generateSettingsProfileContent() {
                             <div class="mpd-identity-tab-panel" id="mpd-identity-panel-story" data-mpd-identity-panel="story" hidden>
                             <section class="member-profile-dashboard__card mpd-story-card" id="mpd-story">
                                     <h2>Story &amp; World</h2>
-                                    <p class="studio-muted mpd-story-intro">Write your own version, generate an AI version, then pick the column visitors should see. Green marks what is live on your profile — you can mix sections.</p>
+                                    <p class="studio-muted mpd-story-intro">Write your own version first — ✦ rewrites those words into an AI version — then pick the column visitors should see. Green marks what is live on your profile, and you can mix sections.</p>
                                     <div class="mpd-story-columns-head" aria-hidden="true">
                                         <span>Your words</span>
                                         <span class="mpd-story-columns-head__mid">✦</span>
@@ -6541,21 +6681,39 @@ export default function initSettingsProfile() {
 
   /**
    * Per-section AI suggestion for the Story & World "AI version" column.
-   * Uses the stored profile plus whatever is currently typed (unsaved bio edits count),
-   * writes only the one section, and pre-selects the AI column for that row.
+   *
+   * The artist's own words for that section are the source: ✦ rewrites what they
+   * typed, using the stored profile only as background facts. Their column is read,
+   * never written. The result goes into the AI column (what Save reads), is mirrored
+   * into `localesState` so a background refill cannot drop it, and is reported inline
+   * in the AI column — failure text stays there too, so it can never be mistaken for
+   * profile copy or land in the artist's words.
    * @param {string} field
    */
   const runMpdStorySuggest = async (field) => {
     if (!MPD_WORLD_TEXT_FIELDS.includes(/** @type {any} */ (field))) return;
-    if (!localesState) return;
     if (mpdStorySuggestBusy.has(field)) return;
+    const label = mpdStorySectionLabel(field);
+    if (!localesState) {
+      const loadingMsg = "Your profile is still loading. Try the AI suggestion again in a moment.";
+      setMpdStoryAiNote(field, "error", loadingMsg);
+      return;
+    }
     if (getDataSource() === "test") {
-      setStatus("AI suggestions need Live data. Connect the live backend to generate copy.");
+      const liveMsg = "AI suggestions need Live data. Connect the live backend to generate copy.";
+      setMpdStoryAiNote(field, "error", liveMsg);
+      return;
+    }
+    /* ✦ rewrites the artist's own words, so that column is the material — and an
+       empty column has nothing to rewrite. */
+    const ownWords = getVal(`mpd_w_${field}`);
+    if (!ownWords.trim()) {
+      setMpdStoryAiNote(field, "error", WORLD_SECTION_NEEDS_ARTIST_WORDS);
       return;
     }
     const loader = document.querySelector(`[data-mpd-story-loader="${field}"]`);
-    const label = mpdStorySectionLabel(field);
     mpdStorySuggestBusy.add(field);
+    setMpdStoryAiNote(field, "", "");
     if (loader instanceof HTMLElement) {
       loader.hidden = false;
       loader.setAttribute("aria-hidden", "false");
@@ -6565,24 +6723,33 @@ export default function initSettingsProfile() {
     try {
       const rec = await getMyArtistRecord();
       const row = mpdStoryLlmRow(artistRowFromMyArtistRecord(rec));
-      if (!hasUsableWorldLlmSourceInput(row)) {
-        throw new Error(
-          "Add a bio, discipline, or location first — the AI needs something to work from.",
-        );
+      const value = await withMpdStorySuggestTimeout(
+        suggestWorldSectionValue(field, {
+          artistWords: ownWords,
+          /* Facts only (name, discipline, location, shows): the bio and the stored
+             world copy used to ride along here and hijack the rewrite. */
+          context: buildStorySectionContext(row),
+          locale: activeLocale,
+          reinterpret: memberReinterpretWithPrompt,
+          translate: memberTranslateEnToJa,
+        }),
+      );
+      const text = applyMpdStorySuggestion(field, value);
+      if (text && localesState && typeof localesState === "object") {
+        localesState = setWorldNewFieldForLocale(localesState, activeLocale, field, value);
       }
-      const value = await suggestWorldSectionValue(field, {
-        sourceJson: buildTrimmedSourceJsonForLlm(row),
-        locale: activeLocale,
-        reinterpret: memberReinterpretWithPrompt,
-        translate: memberTranslateEnToJa,
-      });
-      setVal(`mpd_wn_${field}`, worldFieldToTextarea(value));
-      setMpdStoryPick(field, "newWorld");
-      syncMpdStoryPickUi();
+      restoreMpdStoryOwnWordsIfClobbered(field, ownWords);
+      setMpdStoryAiNote(field, "ok", "Suggestion ready — edit it, or keep your own words.");
       setStatus(`AI suggestion ready for ${label}. Edit it, or switch back to your words.`);
     } catch (err) {
-      console.error("Story section suggestion failed.", err);
-      setStatus(formatMpdStorySuggestError(err));
+      const rawDetail = storySuggestErrorDetail(err);
+      const message = formatStorySuggestError(err);
+      /* Full raw text in the console and on the note tooltip, so a report can carry it.
+         The note under the AI column is the ONLY place the failure is shown: the page
+         status line stays clear, so error text can never read as profile copy. */
+      console.error("Story section suggestion failed.", message, rawDetail, err);
+      setMpdStoryAiNote(field, "error", message, rawDetail && rawDetail !== message ? rawDetail : "");
+      setStatus("");
     } finally {
       mpdStorySuggestBusy.delete(field);
       const freshLoader = document.querySelector(`[data-mpd-story-loader="${field}"]`);
@@ -7243,6 +7410,8 @@ export default function initSettingsProfile() {
   const shouldSkipProfileReload = () => {
     if (!localesState) return false;
     if (profileSaveInFlight) return true;
+    /* A suggestion is in flight: refilling the form now would erase the answer when it lands. */
+    if (mpdStorySuggestBusy.size > 0) return true;
     const wrapVisible = formWrap && !formWrap.hasAttribute("hidden");
     return Boolean(wrapVisible && isDirty());
   };
@@ -8405,6 +8574,10 @@ export default function initSettingsProfile() {
       if (t.classList.contains("mpd-story-input")) {
         /* Keep the row note / summary in sync with what is actually typed. */
         syncMpdStoryPickUi();
+        if (t.id.startsWith("mpd_wn_")) {
+          /* The artist is editing the suggestion — retire the "suggestion ready" cue. */
+          setMpdStoryAiNote(t.id.slice("mpd_wn_".length), "", "");
+        }
       }
       if (
         t.id === "mpd_first_name" ||

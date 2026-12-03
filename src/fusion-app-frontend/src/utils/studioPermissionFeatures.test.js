@@ -16,7 +16,6 @@ describe('studio permission feature rows', () => {
             'products',
             'journal',
             'sound',
-            'community',
             'videos',
             'content',
             'user-studio',

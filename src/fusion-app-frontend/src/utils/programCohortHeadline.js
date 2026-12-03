@@ -46,6 +46,23 @@ export function seasonFromProgramStartDate(startDate = '') {
 }
 
 /**
+ * @param {string} [programId]
+ * @returns {'' | 'Spring' | 'Fall'}
+ */
+export function seasonFromProgramId(programId = '') {
+    const words = String(programId || '')
+        .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+        .replace(/([A-Za-z])(\d)/g, '$1 $2')
+        .replace(/(\d)([A-Za-z])/g, '$1 $2')
+        .split(/[^A-Za-z0-9]+/)
+        .map((w) => w.toLowerCase())
+        .filter(Boolean);
+    if (words.includes('fall') || words.includes('autumn')) return 'Fall';
+    if (words.includes('spring')) return 'Spring';
+    return '';
+}
+
+/**
  * @param {string} [text]
  */
 export function stripArtistResidencyFromProgramTitle(text = '') {
@@ -96,7 +113,8 @@ function stripTrailingSeasonYear(brand, seasonYear) {
  */
 export function programCohortHeadline(opts = {}) {
     const yearStr = String(opts.year ?? '').trim();
-    const season = seasonFromProgramStartDate(opts.startDate);
+    // Repeat-created programs start with `TBA` run dates — fall back to the id's season token.
+    const season = seasonFromProgramStartDate(opts.startDate) || seasonFromProgramId(opts.programId);
     const headlineFallback = String(opts.headlineFallback || '').trim();
     const confirmedFallback = String(opts.confirmedHeadlineFallback || '').trim();
 

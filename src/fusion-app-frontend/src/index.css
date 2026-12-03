@@ -1184,6 +1184,49 @@ body {
   margin: 0 0 1rem;
 }
 
+.journal-entry-badge {
+  display: inline-block;
+  margin: 0 0 0.75rem;
+  padding: 0.16rem 0.55rem;
+  border: 1px solid var(--c2);
+  border-radius: 999px;
+  font-size: clamp(0.62rem, 0.8vw, 0.72rem);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  font-variation-settings: var(--fv-label);
+  opacity: 0.85;
+}
+
+.journal-entry-lock {
+  margin: 1.5rem 0 0;
+  padding: 1.25rem 0 0;
+  border-top: 1px solid color-mix(in srgb, var(--c2) 25%, transparent);
+}
+
+.journal-entry-lock p {
+  margin: 0 0 1rem;
+  font-size: clamp(0.9rem, 1.1vw, 1.15rem);
+  font-variation-settings: var(--fv-body);
+  line-height: 1.45;
+}
+
+.journal-entry-lock-cta {
+  border: 1px solid var(--c2);
+  background: var(--c5);
+  color: var(--c2);
+  padding: 0.6rem 1.25rem;
+  font-size: 0.78rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  font-variation-settings: var(--fv-label);
+  cursor: pointer;
+}
+
+.journal-entry-lock-cta:hover {
+  background: var(--c2);
+  color: var(--c3);
+}
+
 .journal-entry-description {
   font-size: clamp(0.9rem, 1.1vw, 1.15rem);
   font-variation-settings: var(--fv-emphasis);
